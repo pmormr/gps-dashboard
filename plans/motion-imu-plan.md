@@ -52,6 +52,52 @@ decisions inline.
 
 ---
 
+## Working list (resumed 2026-12-01)
+
+Scope change on resume: the node may also carry an **SHT45**, a **BMP388**, and the
+**GGreg20_V3 Geiger counter** (all in hand). Nothing below is decided until checked.
+
+- [x] **W1 — Hardware in hand + mounting.** One node. MCU is a **Seeed XIAO ESP32-C3**
+      (rev v0.4, 4 MB flash, single-core RISC-V, no FPU; probed over USB 2026-12-01,
+      still on Seeed's factory hello firmware) — proposed answer to open decision A.
+      Breakout is the **Adafruit ICM-20948**. Breadboarded now; rigid chassis mount in the
+      rear near the power system once firmware is proven. SHT45 = a second cabin point.
+      **Open risk:** high-current DC cabling near the magnetometer is a load-dependent
+      field, which the GPS-`track` auto-cal (a constant-offset model) cannot learn away —
+      settle IMU placement before the permanent mount.
+- [x] **Bench bus check (2026-12-01).** IMU + SHT45 + BMP388 daisy-chained on STEMMA QT
+      to XIAO D4/D5 (GPIO6/7), 400 kHz. Scan: `0x44` SHT45, `0x69` ICM-20948
+      (WHO_AM_I `0xEA`), `0x77` BMP388 (chip id `0x50`). Stock ESPHome `sht4x` +
+      `bmp3xx_i2c` read sane, mutually consistent values. ESPHome 2026.11.1 / ESP-IDF
+      5.5.6 builds for `seeed_xiao_esp32c3`. Geiger not wired yet.
+- [x] **W2 — Firmware architecture.** **ESPHome (esp-idf framework) + our own external
+      component**, `firmware/components/icm20948/` — supersedes the bare-ESP-IDF note.
+      ESPHome 2026.11.1 has no ICM-20948 component; the one third-party attempt is an
+      abandoned stub. The component is a standalone `PollingComponent`, deliberately not
+      a subclass of ESPHome's new `motion` platform base: its `MotionData` carries no
+      magnetometer yet ("TODO - compass"). Bench stage landed 2026-12-01: accel + gyro +
+      AK09916 (read through the chip's aux I2C master, so the path survives a move to
+      SPI) logged as one burst-read sample. Bench values at rest: |a| 1.016 g, gyro bias
+      under 1.1 dps, uncalibrated |B| ~32 µT / dip ~60°, with the field pointing down in
+      the chip frame — the magnetometer Z flip is confirmed; the X/Y directions and the
+      Y flip still need a hands-on orientation check, and hard-iron calibration is open.
+- [x] **W3 — Firmware location.** `firmware/` in this repo (follows from W2).
+- [ ] **W4 — Stream shape.** One `sensors/<node>/<type>` stream + table per sensor
+      (`imu`, `sht45`, `bmp388`, `geiger`) vs a combined node payload.
+- [ ] **W5 — Bring-up order.** Phase 0/1 sequencing across the IMU and the add-on
+      sensors.
+- [ ] **W7 — Revisit decision 3 (SPI).** Bench bring-up is on **I2C via the STEMMA QT
+      cable** (XIAO D4/D5 = GPIO6/7). Throughput is not the constraint (accel-only FIFO
+      at 562 Hz ≈ 3.4 kB/s). The real one: the C3 has a single I2C controller, so a
+      FIFO-drain task would share its bus with the SHT45/BMP388 that ESPHome polls from
+      the main loop. Decide at the vibration phase: move the IMU to SPI, or stay on
+      I2C and drain the FIFO from the main loop at a lower ODR.
+- [ ] **W6 — Doc folds.** Open decisions A/B above; `sensor-ideas.md` (Geiger graduates,
+      SHT45/BMP388 unlisted); CLAUDE.md's plan list omits `data-update`, `drive-hud`,
+      `voice-memos`.
+
+---
+
 ## Constraints carried from the project
 
 - **Offline-first.** New node talks only to the local broker and NTP-syncs off the
@@ -83,12 +129,12 @@ decisions inline.
                   → imu_events                       └─→ frontend: Trends charts + roughness map layer on /map
 ```
 
-ESPHome note: ESPHome's sensor model is **poll-based at human rates** — fine for the
-slow channel, but it has no clean path for owning an IMU FIFO at 500 Hz + windowed
-DSP. The vibration node therefore runs **dedicated ESP-IDF firmware**, not ESPHome.
-(Verify current ESPHome FIFO/DSP support before treating this as final.) Since we want
-high-rate vibration anyway, putting *all* motion sensing on one custom-firmware node is
-cleaner than splitting an ESPHome heading node from a custom vibration node.
+Firmware: one **ESPHome** node (esp-idf framework). Stock components carry the add-on
+sensors; the ICM-20948 is our own external component (W2). ESPHome's sensor model is
+poll-based at human rates, so the high-rate vibration path has to live *inside* that
+component (FIFO drain + windowed DSP, publishing only the 1 Hz result) — unproven on a
+single-core C3 next to WiFi. Fallback if it doesn't hold: the driver is plain C++ and
+ports to bare ESP-IDF.
 
 ---
 
@@ -143,6 +189,7 @@ vibration DSP gets fiddly.
   widget, not a line chart); a roughness **map layer** on `/map` (Data layers panel).
 - **`/skyplot`** — swap the parked-state observer-dot fallback to the compass heading;
   the moving case keeps using `track`.
-- **Firmware** — new **ESP-IDF** motion node (not ESPHome).
+- **Firmware** — `firmware/components/icm20948/` + a node YAML alongside
+  `cabin-bme680.yaml` (name pending W4).
 </content>
 </invoke>
