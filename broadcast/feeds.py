@@ -176,7 +176,7 @@ def _van_top_cameras() -> list[Feed]:
     van-edge it carries **~19 Mbps expected throughput at about -60 dBm** —
     comfortable for one ~2.5 Mbps H.264 feed, but the lowest-headroom backhaul of
     the fleet and the only camera path sharing a radio with general van traffic.
-    Re-read ``iw dev wlan0.staN station dump`` (``expected throughput``, not the
+    Re-read ``iw dev wlh0.staN station dump`` (``expected throughput``, not the
     last-frame ``rx bitrate``, which reads low while idle) before raising the
     bitrate.
 
