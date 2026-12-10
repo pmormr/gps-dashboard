@@ -790,6 +790,44 @@ def _init_places_schema(conn: sqlite3.Connection) -> None:
         -- overflow chain (~GBs), with it an O(1) seek.
         CREATE INDEX IF NOT EXISTS places_db.idx_place_wiki_fetched
             ON place_wiki(fetched_at);
+
+        -- Area statistics (income, home value, crime) for the Drive HUD's
+        -- current-town readout. Stats belong to a *region* — a Census unit
+        -- keyed by region_id() ('place:0803455', 'county:08065', …) — not to a
+        -- town: the sources publish against different, overlapping units, and
+        -- a region's parent link turns that overlap into one chain a read
+        -- walks upward until a value exists. parent is a link, not a fixed
+        -- level order, because the order inverts (a New York borough is a
+        -- county inside a place). Full-replace on import; small tables only —
+        -- nothing here adds a column or index to places.
+        CREATE TABLE IF NOT EXISTS places_db.regions (
+            region_id TEXT PRIMARY KEY,
+            kind      TEXT NOT NULL,
+            name      TEXT NOT NULL,
+            parent_id TEXT
+        ) WITHOUT ROWID;
+
+        -- One value per region × metric × source: a metric can have several
+        -- sources at one region (home value: Zillow, then ACS), and the read
+        -- prefers them in order before moving to the parent. period is the
+        -- span the source states ('2020-2024', '2026-10'), display-only.
+        CREATE TABLE IF NOT EXISTS places_db.region_stats (
+            region_id TEXT NOT NULL,
+            metric    TEXT NOT NULL,
+            source    TEXT NOT NULL,
+            value     REAL NOT NULL,
+            period    TEXT NOT NULL,
+            synced_at TEXT NOT NULL,
+            PRIMARY KEY (region_id, metric, source)
+        ) WITHOUT ROWID;
+
+        -- A settlement's starting region, keyed by the GeoNames id
+        -- (places.source_id where source = 'geonames'), NOT places.id — the
+        -- GeoNames slice is full-replaced on import, so row ids do not last.
+        CREATE TABLE IF NOT EXISTS places_db.town_regions (
+            source_id TEXT PRIMARY KEY,
+            region_id TEXT NOT NULL
+        ) WITHOUT ROWID;
     """)
     conn.commit()
     # Rank-gated viewport reads (the map pin gate, the browse default) would
@@ -876,6 +914,75 @@ def place_wiki_key(details: Mapping[str, Any]) -> str | None:
     if not lang or not title:
         return None
     return f'{lang}:{title}'
+
+
+#: Region kinds, smallest first. ``us`` is the single root.
+REGION_KINDS: tuple[str, ...] = ('place', 'county', 'metro', 'state', 'us')
+#: The root region's id — the national row every chain ends at.
+US_REGION_ID = 'us'
+#: Longest parent chain a read follows; real chains are at most six deep
+#: (borough → city → metro → state → US), so this only bounds a bad import.
+REGION_CHAIN_MAX = 8
+
+
+def region_id(kind: str, code: str = '') -> str:
+    """Build a ``regions.region_id`` from a kind and its Census code.
+
+    Census codes are only unique within a kind (a 5-digit county FIPS and a
+    5-digit metro code collide), so the key carries the kind. The importer
+    builds keys and the reads resolve them through this one function.
+
+    Args:
+        kind: One of :data:`REGION_KINDS`.
+        code: The Census code within that kind (place GEOID, county FIPS,
+            CBSA code, state FIPS); ignored for ``us``.
+
+    Returns:
+        ``'<kind>:<code>'``, or :data:`US_REGION_ID` for the root.
+
+    Raises:
+        ValueError: For an unknown kind, or a non-root kind without a code.
+    """
+    if kind not in REGION_KINDS:
+        raise ValueError(f'unknown region kind: {kind}')
+    if kind == 'us':
+        return US_REGION_ID
+    if not code.strip():
+        raise ValueError(f'region kind {kind} needs a code')
+    return f'{kind}:{code.strip()}'
+
+
+def region_chain(conn: sqlite3.Connection, start_id: str) -> list[sqlite3.Row]:
+    """Read a region and its ancestors, nearest first.
+
+    Follows ``parent_id`` from ``start_id`` to the root. The walk stops at a
+    missing parent and after :data:`REGION_CHAIN_MAX` rows, so a cyclic or
+    dangling link from a bad import cannot loop or raise.
+
+    Args:
+        conn: An open connection with the sidecar attached.
+        start_id: The ``region_id`` to start from (a town's ``town_regions``
+            entry).
+
+    Returns:
+        ``regions`` rows (``region_id``, ``kind``, ``name``, ``parent_id``)
+        from ``start_id`` upward; empty when ``start_id`` is unknown.
+    """
+    rows: list[sqlite3.Row] = conn.execute(
+        """
+        WITH RECURSIVE chain(region_id, kind, name, parent_id, depth) AS (
+            SELECT region_id, kind, name, parent_id, 0
+            FROM places_db.regions WHERE region_id = ?
+            UNION ALL
+            SELECT r.region_id, r.kind, r.name, r.parent_id, c.depth + 1
+            FROM places_db.regions AS r JOIN chain AS c ON r.region_id = c.parent_id
+            WHERE c.depth + 1 < ?
+        )
+        SELECT region_id, kind, name, parent_id FROM chain ORDER BY depth
+        """,
+        (start_id, REGION_CHAIN_MAX),
+    ).fetchall()
+    return rows
 
 
 #: Federal-source kind → (category, rank), the same axes the OSM taxonomy

@@ -77,11 +77,11 @@ rung never fires — the town's county has ACS income for all but 24 towns
 1. [x] **Sources + fallback chain** — decided 2026-12-10 (T3/T4). The join
    rules (area-scaled distance cut from the Gazetteer's `ALAND`, a short
    alias list for consolidated governments) are importer work, item 3.
-2. [ ] **Storage** — per T5, in the places sidecar: `regions` (GEOID, kind,
-   name, parent), `region_stats` (region, metric, value, period, source)
-   and a town → region link keyed by the GeoNames id (`places.source_id`).
-   Small new tables — no column or index on the 7 GB `places` table (the
-   service-start index trap, places.md).
+2. [x] **Storage** — built 2026-12-10 (T5): `regions`, `region_stats`
+   (one value per region × metric × source) and `town_regions` (GeoNames id
+   → starting region) in the places sidecar; `region_id()` + `region_chain()`
+   in `api/db.py` (chain walk is depth-capped against a bad import). Small
+   new tables — no column or index on the 7 GB `places` table.
 3. [ ] **Importer** — `tools/import_town_stats.py`: parse the ACS tables,
    Gazetteer and Zillow CSV, join, full-replace the table. Pure helpers
    under test.
