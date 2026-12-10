@@ -47,7 +47,7 @@ Every other tier is **derived and fully rebuildable** from raw data or an extern
 - **Processed/denoise** (`track_points`, `track_events`, `receiver_metadata`, `processing_state`) — what the frontend reads, derived by `gps-processor` (processor.md).
 - **Drone** (`drone_flights`, `drone_track_points`) — DJI telemetry imported from footage (drone.md).
 - **Phone** (`phone_paths`, `phone_track_points`, `phone_visits`, `phone_activities` + `owntracks_points`) — Google Timeline import (full-replace per run) + the live OwnTracks tier pulled 5-minutely from the home Recorder (phone.md).
-- **Places** (`places`, `places_fts`, `place_events`, `place_event_dates`, `place_wiki`) — POI/event tier in the **`places.db` sidecar** (ATTACHed by every `get_connection()`, outside the backup path; no write transaction may span main + sidecar). Event dates are park-local `YYYY-MM-DD`, **not** ms-UTC (places.md).
+- **Places** (`places`, `places_fts`, `place_events`, `place_event_dates`, `place_wiki` + the `regions`/`region_stats`/`town_regions` area-statistics tables) — POI/event tier in the **`places.db` sidecar** (ATTACHed by every `get_connection()`, outside the backup path; no write transaction may span main + sidecar). Event dates are park-local `YYYY-MM-DD`, **not** ms-UTC (places.md).
 - **GNSS observatory** (`sat_observations`) — per-satellite az/el telemetry; never joined into the position path (observatory.md).
 - **Radio** (`radio_transmissions`) — VOX-captured RX + operator-TX log; the retention pruner drops audio but keeps rows (radio.md).
 - **Sensor platform** (`sensors`, the `*_readings` tables, `fridge_history`, `alarm_rules`, `alarm_events`) — MQTT-ingested streams (sensors.md).

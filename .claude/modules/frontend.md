@@ -298,7 +298,13 @@ crawl / 13 highway, ×1.4 labels as of the 2026-07-09 retune).
   grey and population-less — "Name, ST"
   (`placeLabel`: the importer's admin1 *name* → postal code via a static US/CA map in
   `compass.ts`; `/api/places/nearby` surfaces `region`/`country` from the row's details) +
-  tier-coloured population. Tap-to-navigate is deferred to the navigation plan. Road
+  tier-coloured population, then the town's **area stats** (`lib/townStats.ts`:
+  `INC $87k · HOME $942k` from one `/api/places/<id>/stats` read per town change; a
+  wider region's figure is dim with a `~`; `townStats` pref in the Drive HUD panel —
+  places.md "Area statistics"). The readout renders twice and a container query on
+  `.drive-hud` picks one: under 520 px (a phone, where speed + ALT + TODAY leave the
+  row no room) it is its own line above the row, otherwise the centre cell.
+  Tap-to-navigate is deferred to the navigation plan. Road
   tuning is open: `plans/drive-hud-plan.md`.
 - **Compass mini-map** (`views/DriveMiniMap.svelte`, top-left) — a north-up rose
   with the heading chevron at its centre (the direction read the course-up main map

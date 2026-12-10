@@ -145,6 +145,39 @@ touches other sources' rows. The `place_wiki` cache is a fifth, place-shaped-but
 - **State parks**: no unified source exists (that's the commercial apps' manual
   aggregation). Punted — federal + OSM is the baseline.
 
+## Area statistics (`regions`, `region_stats`, `town_regions`)
+
+Income + home value for the Drive HUD's current-town readout
+(`GET /api/places/<id>/stats`); crime and the layer card are still planned
+(`plans/town-stats-plan.md`). US only.
+
+- **Stats belong to regions, not towns.** A region is a Census unit keyed by
+  `api.db.region_id()` (`place:0844320`, `county:08065`, `metro:19740`,
+  `state:08`, `us`). `town_regions` maps a GeoNames id (`places.source_id` —
+  never `places.id`, the slice is full-replaced) to its starting region; a read
+  walks `parent_id` upward (`region_chain`) until a metric has a value and reports
+  the region it resolved at. Source preference per metric is
+  `REGION_METRIC_SOURCES` (home value: Zillow, then ACS).
+- **`parent_id` is a link, not a level order** — a New York borough is a county
+  whose parent is a place (`PLACE_OVER_COUNTIES` in the importer). **`metro_id` is
+  a side link, never a parent**: a metro spans states, so it is context for the
+  layer list and never a fallback.
+- **Importer** `tools/import_town_stats.py`: ACS 5-year table-based summary files
+  (B19013 income, B25077 home value — keyless bulk `.dat`), the Census Gazetteer
+  place + county files, the CBSA delineation xlsx (read by a stdlib parser), and
+  Zillow ZHVI all-homes city/county/metro/state CSVs (latest month only). Town →
+  Census place is name + state, nearest, inside a cut scaled to the place's area
+  (a sprawling city's internal point sits far from the GeoNames point); ~91% of
+  US towns match, the rest start at their county. Townships (NJ/CT/MI…) are
+  county subdivisions, not places — they read county figures.
+- **Traps.** The Census JSON API needs a key — eliminated; use the bulk files.
+  The Census site answers a missing file with a **200** HTML "Request Rejected"
+  page: `updater.fetch` probes the ACS vintage by the file's first bytes, and the
+  importer refuses to write when any source parses to nothing. The towns' state
+  + county codes come from GeoNames details (`admin1Code`/`admin2Code`) — a
+  GeoNames slice imported before those keys existed yields no towns.
+- **Sync:** the `townstats` updater chunk (~150 MB), **after** `geonames`.
+
 ## Wikipedia cache (`place_wiki`)
 
 Offline blurb + thumbnail for every wiki-tagged place. ~166k OSM rows carry a tag,

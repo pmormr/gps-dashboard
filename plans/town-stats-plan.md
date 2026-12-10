@@ -121,8 +121,13 @@ rung never fires — the town's county has ACS income for all but 24 towns
    Verified headless against the real laptop data: Boulder (own figures),
    Edison NJ (county fallback), phone + tablet widths, no effect-loop
    errors. **Not yet seen on the dash.**
-7. [ ] **Docs + deploy** — fold into places.md / frontend.md, run the chunk
-   on the Pi, drop this file.
+7. [ ] **Docs + deploy** — pushed + live on the Pi 2026-12-10 (hook clean;
+   the `townstats` chunk shows as missing/runnable); durable bits folded
+   into places.md "Area statistics" + frontend.md Drive view + the
+   CLAUDE.md data-model line. **Still to do on the Pi (needs WAN):** run
+   the `geonames` chunk, then `townstats`, from the Data tab — no stats
+   show until both have run. Then the on-dash look. This file stays until
+   items 8–9 land.
 8. [ ] **Crime indicator** — added 2026-12-10 (user); display settled (T6).
    Source not yet spiked (see Open). Small-town noise: pool three years,
    county value below a population floor.
