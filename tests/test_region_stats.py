@@ -15,12 +15,18 @@ from api.db import REGION_CHAIN_MAX, US_REGION_ID, get_connection, region_chain,
 
 
 def _add_region(
-    conn: sqlite3.Connection, rid: str, kind: str, name: str, parent: str | None
+    conn: sqlite3.Connection,
+    rid: str,
+    kind: str,
+    name: str,
+    parent: str | None,
+    metro: str | None = None,
 ) -> None:
     """Insert one ``regions`` row."""
     conn.execute(
-        'INSERT INTO places_db.regions (region_id, kind, name, parent_id) VALUES (?, ?, ?, ?)',
-        (rid, kind, name, parent),
+        'INSERT INTO places_db.regions (region_id, kind, name, parent_id, metro_id) '
+        'VALUES (?, ?, ?, ?, ?)',
+        (rid, kind, name, parent, metro),
     )
 
 
@@ -76,15 +82,17 @@ def test_region_chain_walks_to_the_root(client):
 
 
 def test_region_chain_follows_links_not_a_fixed_level_order(client):
-    # A New York borough is a county whose parent is a place.
+    # A New York borough is a county whose parent is a place; the metro spans
+    # three states, so it rides as a side link and never enters the chain.
     conn = get_connection()
     _add_region(conn, 'us', 'us', 'United States', None)
     _add_region(conn, 'state:36', 'state', 'New York', 'us')
-    _add_region(conn, 'metro:35620', 'metro', 'New York metro', 'state:36')
-    _add_region(conn, 'place:3651000', 'place', 'New York City', 'metro:35620')
-    _add_region(conn, 'county:36047', 'county', 'Brooklyn', 'place:3651000')
+    _add_region(conn, 'metro:35620', 'metro', 'New York metro', 'us')
+    _add_region(conn, 'place:3651000', 'place', 'New York', 'state:36', 'metro:35620')
+    _add_region(conn, 'county:36047', 'county', 'Kings County', 'place:3651000', 'metro:35620')
     chain = region_chain(conn, 'county:36047')
-    assert [r['kind'] for r in chain] == ['county', 'place', 'metro', 'state', 'us']
+    assert [r['kind'] for r in chain] == ['county', 'place', 'state', 'us']
+    assert chain[0]['metro_id'] == 'metro:35620'
 
 
 def test_region_chain_unknown_start_is_empty(client):

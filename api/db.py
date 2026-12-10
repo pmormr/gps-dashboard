@@ -798,13 +798,17 @@ def _init_places_schema(conn: sqlite3.Connection) -> None:
         -- a region's parent link turns that overlap into one chain a read
         -- walks upward until a value exists. parent is a link, not a fixed
         -- level order, because the order inverts (a New York borough is a
-        -- county inside a place). Full-replace on import; small tables only —
-        -- nothing here adds a column or index to places.
+        -- county inside a place). metro_id is a side link, never a parent: a
+        -- metro spans states (New York's covers NY, NJ and PA), so it cannot
+        -- sit in a chain that must still reach each town's own state.
+        -- Full-replace on import; small tables only — nothing here adds a
+        -- column or index to places.
         CREATE TABLE IF NOT EXISTS places_db.regions (
             region_id TEXT PRIMARY KEY,
             kind      TEXT NOT NULL,
             name      TEXT NOT NULL,
-            parent_id TEXT
+            parent_id TEXT,
+            metro_id  TEXT
         ) WITHOUT ROWID;
 
         -- One value per region × metric × source: a metric can have several
@@ -965,20 +969,22 @@ def region_chain(conn: sqlite3.Connection, start_id: str) -> list[sqlite3.Row]:
             entry).
 
     Returns:
-        ``regions`` rows (``region_id``, ``kind``, ``name``, ``parent_id``)
-        from ``start_id`` upward; empty when ``start_id`` is unknown.
+        ``regions`` rows (``region_id``, ``kind``, ``name``, ``parent_id``,
+        ``metro_id``) from ``start_id`` upward; empty when ``start_id`` is
+        unknown. Metros are not in the chain — ``metro_id`` on a row names
+        the metro that region belongs to.
     """
     rows: list[sqlite3.Row] = conn.execute(
         """
-        WITH RECURSIVE chain(region_id, kind, name, parent_id, depth) AS (
-            SELECT region_id, kind, name, parent_id, 0
+        WITH RECURSIVE chain(region_id, kind, name, parent_id, metro_id, depth) AS (
+            SELECT region_id, kind, name, parent_id, metro_id, 0
             FROM places_db.regions WHERE region_id = ?
             UNION ALL
-            SELECT r.region_id, r.kind, r.name, r.parent_id, c.depth + 1
+            SELECT r.region_id, r.kind, r.name, r.parent_id, r.metro_id, c.depth + 1
             FROM places_db.regions AS r JOIN chain AS c ON r.region_id = c.parent_id
             WHERE c.depth + 1 < ?
         )
-        SELECT region_id, kind, name, parent_id FROM chain ORDER BY depth
+        SELECT region_id, kind, name, parent_id, metro_id FROM chain ORDER BY depth
         """,
         (start_id, REGION_CHAIN_MAX),
     ).fetchall()
