@@ -271,9 +271,15 @@ from datetime import UTC, datetime, timedelta  # noqa: E402
 from api.routes.points import DAY_BREAK_STOP_SECONDS, DAY_CAP_HOURS  # noqa: E402
 from common.timefmt import canonical_timestamp  # noqa: E402
 
+#: Fixed mid-minute instant just behind now (30 s into the previous whole
+#: minute), taken once: offsets a few seconds apart then share one 60 s bucket
+#: whatever second the suite happens to run at.
+_ANCHOR = datetime.now(UTC).replace(second=30, microsecond=0) - timedelta(minutes=1)
+
 
 def _ago(minutes: float) -> str:
-    return canonical_timestamp((datetime.now(UTC) - timedelta(minutes=minutes)).isoformat())
+    """Canonical timestamp ``minutes`` before :data:`_ANCHOR`."""
+    return canonical_timestamp((_ANCHOR - timedelta(minutes=minutes)).isoformat())
 
 
 def _fix(client, minutes_ago: float, altitude: float | None, mode: int = 3) -> None:
