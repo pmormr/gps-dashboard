@@ -1,0 +1,136 @@
+# Town stats plan — income + home value on the Drive HUD
+
+**Status:** shaped 2026-12-06 → 12-10 (on the road); source spikes done, no
+code yet. The Drive HUD's current-town readout (`currentTown`, frontend.md
+"Drive view") gains a *vibe* of the area beside the population: **household
+income**, **typical home value**, and (last) a **crime** indicator.
+Town-keyed (user's call) — no polygons, no position lookup. US only; CA/MX
+towns simply show no stats.
+
+## Decisions
+
+- **T1 — Keyed by town, not by position.** Stats attach to the GeoNames
+  settlement rows the compass already reads. A tract-under-the-van lookup
+  (finer inside cities, needs ~85k polygons) is deferred, not rejected.
+- **T2 — Income = ACS 5-year median household income (B19013), Census
+  place level.** Fetched as the keyless *table-based summary files*
+  (`www2.census.gov/.../table-based-SF/data/5YRData/acsdt5y<year>-<table>.dat`,
+  ~18 MB per table, pipe-delimited, every geography in one file; place rows
+  are `1600000US<GEOID>`). **Eliminated:** the Census JSON API — it now
+  answers "Missing Key" without a registered key (checked 2026-12-06), and a
+  key would be one more hand-maintained secret.
+- **T3 — Home value = Zillow ZHVI all-homes, city level** ("typical home
+  value", monthly, `files.zillowstatic.com/research/public_csvs/zhvi/City_zhvi_*`).
+  Bathrooms are in no free source; the user accepted a typical-house figure.
+  The 3-bedroom cut is dropped (38% coverage at 100–999 residents vs 62%).
+- **T4 — Fallback chain (settled 2026-12-10).** Home value: Zillow city →
+  ACS place median home value (B25077; lagged, owner-estimated) → county.
+  Income: ACS place → county. The HUD marks a fallback value.
+- **T5 — Stats belong to regions, not towns (settled 2026-12-10).** A
+  region is a Census unit (place, county, state, US) with a **parent
+  link**, not a fixed rung order; each town links to its starting region
+  once at import. Every stat is a `(region, metric)` row; a lookup walks
+  the parent chain and reports the region it resolved at — T4's chain as a
+  general rule, and a new metric is rows, not schema. Parent links (not
+  fixed levels) because the order inverts: Brooklyn is a county *inside*
+  New York City, consolidated city-counties are both at once.
+- **T6 — Crime reads as a multiple of the national rate** (`1.4×`), violent
+  and property separate (settled 2026-12-10). The goal for all of these
+  numbers is a *vibe* of the area, not a precise figure.
+- **T7 — Metro is a region kind from the start (settled 2026-12-10)** —
+  data only (ACS metro rows, Zillow's metro file, the Census CBSA
+  delineation file for county → metro). Never a fallback (see the metro
+  measurement below); it exists for the layer card, item 9. The HUD line
+  stays the town's own numbers.
+
+## Spike findings (2026-12-06, laptop, 30,943 US GeoNames towns)
+
+Crude matcher: normalised name + state, nearest Census place within 15 km
+(Census Gazetteer place file for names + internal points); Zillow by name +
+state.
+
+| Population | Towns | ACS income | ACS home value | Zillow all-homes | Zillow 3BR |
+|---|---|---|---|---|---|
+| under 100 | 2,145 | 45% | 42% | 16% | 4% |
+| 100–999 | 12,531 | 82% | 83% | 62% | 38% |
+| 1k–10k | 11,915 | 90% | 90% | 75% | 70% |
+| 10k–100k | 4,024 | 88% | 88% | 83% | 82% |
+| 100k+ | 328 | 90% | 90% | 94% | 94% |
+
+- The large-city misses are matcher faults, not missing data: the fixed
+  15 km cut rejects sprawling cities whose internal point sits far from the
+  GeoNames point (Los Angeles, San Francisco, Anchorage), and consolidated
+  governments carry odd Census names (Nashville-Davidson, Lexington-Fayette,
+  Boise City, Urban Honolulu). NYC boroughs are counties, not places.
+- Zillow name + state ambiguity is small (43 towns).
+- Latest vintages seen: ACS 2020–2024 5-year; Zillow through 2026-10.
+
+**Metro layer (2026-12-10, Census CBSA delineation file, county-keyed):**
+53.5% of the towns sit in a metropolitan area, 20.0% in a micropolitan
+area, 26.5% in neither; 47.6% are in a metro spanning more than one county
+(where the metro figure differs from the county's). As a *fallback* a metro
+rung never fires — the town's county has ACS income for all but 24 towns
+(0.08%). Its only use is context.
+
+## Work breakdown
+
+1. [x] **Sources + fallback chain** — decided 2026-12-10 (T3/T4). The join
+   rules (area-scaled distance cut from the Gazetteer's `ALAND`, a short
+   alias list for consolidated governments) are importer work, item 3.
+2. [ ] **Storage** — per T5, in the places sidecar: `regions` (GEOID, kind,
+   name, parent), `region_stats` (region, metric, value, period, source)
+   and a town → region link keyed by the GeoNames id (`places.source_id`).
+   Small new tables — no column or index on the 7 GB `places` table (the
+   service-start index trap, places.md).
+3. [ ] **Importer** — `tools/import_town_stats.py`: parse the ACS tables,
+   Gazetteer and Zillow CSV, join, full-replace the table. Pure helpers
+   under test.
+4. [ ] **Updater chunk** — `townstats` (`pi_run`, deps `geonames`), fetch +
+   job + probe, so it refreshes from `/data`.
+5. [ ] **API** — `/api/places/nearby` rows carry the stats (null when
+   absent) plus which source each came from.
+6. [ ] **HUD readout** — compact `$62k` / `$410k` beside the population in
+   the current-town row; a Drive HUD panel toggle.
+7. [ ] **Docs + deploy** — fold into places.md / frontend.md, run the chunk
+   on the Pi, drop this file.
+8. [ ] **Crime indicator** — added 2026-12-10 (user); display settled (T6).
+   Source not yet spiked (see Open). Small-town noise: pool three years,
+   county value below a population floor.
+9. [ ] **Layer card** — agreed 2026-12-10, detail not yet walked: tapping
+   the readout lists every layer of the town's chain (town / county / metro
+   / state / US) with each stat.
+
+## Crime source spike (2026-12-10)
+
+The FBI Crime Data Explorer API (`api.usa.gov/crime/fbi/cde/`, api.data.gov
+key) covers it without the stale crosswalk:
+
+- `agency/byStateAbbr/<ST>` lists every agency with ORI, county, **type**
+  (`City` / `County` / state police / campus / tribal) and **lat/lon** —
+  51 calls. City agencies map to a place by name + state + coordinates,
+  County agencies to the county; the other types are ignored. This replaces
+  the LEAIC crosswalk (latest edition 2012, ICPSR login).
+- `summarized/agency/<ORI>/<offense>?from=MM-YYYY&to=MM-YYYY` (`violent-crime`,
+  `property-crime`) returns monthly actual counts, the agency's population,
+  and the **state + national rates and populations in the same response** —
+  the T6 baseline needs no second source. National population coverage
+  read 94–97% for 2022–2024.
+- **Cost:** one call per agency per offense, ~18k agencies → ~36k calls.
+  `DEMO_KEY` (tens of calls a day) only proves the shape; a registered key
+  is needed, and at the standard api.data.gov limit (1,000/hour — from
+  memory, unverified for this API) a full pull is about a day and a half.
+  Annual data, so a slow resumable job is acceptable.
+- **Open (item 8):** where the pull runs — on the Pi (a key in a root-600
+  env file + a long job) or on the laptop, shipping a compact per-agency
+  file. Bulk table downloads from the CDE site were not found scriptable.
+
+## Flagged (not scoped)
+
+- County-level fallback for unmatched towns and GNIS hamlets (the same ACS
+  files carry county rows; GeoNames `admin2_code` is the county FIPS).
+- Stats on the compass ring labels, not only the current-town readout.
+- Canada (2021 census profile has income + dwelling value).
+- Tract-level "right here" readout (T1's deferred half).
+- Zillow terms of use not yet read — attribution is expected.
+- CLAUDE.md's `plans/` list omits `drive-hud`, `data-update`,
+  `voice-memos` and this file.
