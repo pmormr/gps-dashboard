@@ -4,9 +4,11 @@
   import Sparkline from '../lib/charts/Sparkline.svelte'
   import {
     type ElevationResponse,
+    getPlaceStats,
     getPointsElevation,
     getPointsRecent,
     getStatus,
+    type PlaceStatsResponse,
     type Status,
   } from '../lib/api'
   import {
@@ -27,6 +29,7 @@
     mpsToMph,
   } from '../lib/geo'
   import { fmtMiles, fmtPopulation, type Here, placeLabel } from '../lib/compass'
+  import { statCells } from '../lib/townStats'
   import { cardinal, type Crumb, extendCrumbs } from '../lib/live'
   import { elevationRecords } from '../lib/records'
   import type { MapView as MapViewType } from '../lib/map'
@@ -54,6 +57,10 @@
   let suspended = $state(false)
   /** The current town, bound out of the compass for the HUD's centre readout. */
   let here = $state<Here | null>(null)
+  /** Area stats for the current town; null until fetched, or when it has none. */
+  let hereStats = $state<PlaceStatsResponse | null>(null)
+  const hereStatsId = $derived(drive.townStats && here ? here.place.id : null)
+  const hereCells = $derived(here ? statCells(hereStats, here.place.id) : [])
   /** The compass mini-map's rendered size — the town ring keeps its labels off it. */
   let miniSize = $state(0)
   const MINI_OFFSET_PX = 12
@@ -282,6 +289,26 @@
     }
   })
 
+  // The current town's area stats: one read per town change. The effect only
+  // ever writes `hereStats` (the render guards a late answer by place id), so
+  // it cannot retrigger itself.
+  $effect(() => {
+    const id = hereStatsId
+    if (id == null) {
+      hereStats = null
+      return
+    }
+    const ctl = new AbortController()
+    getPlaceStats(id, ctl.signal)
+      .then((stats) => {
+        hereStats = stats
+      })
+      .catch(() => {
+        /* aborted or unreachable — the readout just shows no stats */
+      })
+    return () => ctl.abort()
+  })
+
   // Destination pin follows the store (set from here, Places, or a reload).
   $effect(() => {
     const d = destination.current
@@ -364,6 +391,23 @@
     bind:size={miniSize}
   />
 
+  {#snippet hereReadout(town: Here)}
+    <span class="k">{town.inside ? 'IN' : `NEAR · ${fmtMiles(town.place.distance_m)}`}</span>
+    <span class="v">{placeLabel(town.place)}</span>
+    <span class="here-stats">
+      {#if town.place.population != null}
+        <span class="pop" data-tier={town.place.tier}
+          >{fmtPopulation(town.place.population)}</span
+        >
+      {/if}
+      {#each hereCells as c (c.metric)}
+        <span class="stat" class:stat--wide={c.wide} title={c.title}
+          ><span class="stat-k">{c.label}</span> {c.text}</span
+        >
+      {/each}
+    </span>
+  {/snippet}
+
   <div class="drive-hud" bind:clientHeight={hudHeight}>
     {#if van}
       <div class="drive-obd">
@@ -389,6 +433,9 @@
         </div>
       </div>
     {/if}
+    {#if here}
+      <div class="drive-hud-here drive-hud-here--row">{@render hereReadout(here)}</div>
+    {/if}
     <div class="drive-hud-main">
       <div class="drive-hud-speed">
         <div class="drive-hud-speed-row">
@@ -400,14 +447,8 @@
           <span class="drive-wake" class:drive-wake--bad={!wake.active}>· {wakeLabel}</span>
         </span>
       </div>
-      <div class="drive-hud-here">
-        {#if here}
-          <span class="k">{here.inside ? 'IN' : `NEAR · ${fmtMiles(here.place.distance_m)}`}</span>
-          <span class="v">{placeLabel(here.place)}</span>
-          {#if here.place.population != null}
-            <span class="pop" data-tier={here.place.tier}>{fmtPopulation(here.place.population)}</span>
-          {/if}
-        {/if}
+      <div class="drive-hud-here drive-hud-here--cell">
+        {#if here}{@render hereReadout(here)}{/if}
       </div>
       {#if destination.current}
         <button

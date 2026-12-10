@@ -14,6 +14,7 @@ describe('parseDrivePrefs', () => {
     const prefs = {
       ringCap: 22,
       labelInset: 20,
+      townStats: false,
       miniMap: false,
       miniMapZoom: 8,
       zoomMin: 11.5,

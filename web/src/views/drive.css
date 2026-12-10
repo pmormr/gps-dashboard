@@ -40,6 +40,7 @@
 /* HUD bar: pinned to the bottom edge (above the nav), dash-glanceable.
    Two rows: the OBD strip (engine-on only) above the main speed row. */
 .drive-hud {
+  container: drive-hud / inline-size;
   position: absolute;
   bottom: 0;
   left: 0;
@@ -142,10 +143,69 @@
   text-overflow: ellipsis;
 }
 
+/* The readout renders twice and the HUD's own width picks one: a narrow HUD
+   (a phone) has no room for it between the speed and the ALT/TODAY cells, so
+   it gets a line of its own above them; a wide one keeps it in the row. */
+.drive-hud-here--cell {
+  display: none;
+}
+
+.drive-hud-here--row {
+  flex: none;
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: center;
+  gap: 8px;
+}
+
+.drive-hud-here--row .v {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+@container drive-hud (min-width: 520px) {
+  .drive-hud-here--cell {
+    display: flex;
+  }
+
+  .drive-hud-here--row {
+    display: none;
+  }
+}
+
+/* Population + area stats share one line under the town name. */
+.drive-hud-here .here-stats {
+  max-width: 100%;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 8px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
 .drive-hud-here .pop {
   font-size: 13px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+
+.drive-hud-here .stat {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.drive-hud-here .stat-k {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+}
+
+/* A wider region's figure (the county's, not the town's own). */
+.drive-hud-here .stat--wide {
+  color: var(--text-dim);
 }
 
 .drive-hud-speed-row {

@@ -11,7 +11,7 @@
   import './layers.css'
 
   // The Drive-HUD rail-panel content: the town-compass density knobs, the
-  // compass mini-map, and the follow camera's speed→zoom curve, bound to the
+  // current town's area stats, the compass mini-map, and the follow camera's speed→zoom curve, bound to the
   // `drive` store (which persists them). Body-only — the rail owns
   // open/close. Changes apply on the next selection/frame.
 </script>
@@ -41,6 +41,10 @@
       />
       <div class="label-hint">gap between the screen edge and the labels</div>
     </div>
+    <label class="label-check">
+      <input type="checkbox" bind:checked={drive.townStats} /> Income + home value for the current
+      town
+    </label>
   </div>
 
   <div class="layers-section">

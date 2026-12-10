@@ -1,7 +1,7 @@
 /**
  * Persisted Drive HUD preferences — the knobs the user tunes from the dash:
- * town-compass density (ring cap, label inset), the mini-map, and the
- * follow camera's speed→zoom curve. Same shape as `mapPrefs.ts`: pure,
+ * town-compass density (ring cap, label inset), the town readout's area
+ * stats, the mini-map, and the follow camera's speed→zoom curve. Same shape as `mapPrefs.ts`: pure,
  * store-free, versioned localStorage key, field-wise validation so one bad
  * field can't poison the rest. The `drive` store (`stores/drive.svelte.ts`)
  * seeds from and writes back to this. The follow-camera defaults are the
@@ -15,6 +15,8 @@ export interface DrivePrefs {
   ringCap: number
   /** Label distance in from the ring frame's edge, px. */
   labelInset: number
+  /** Show income + home value beside the current town's population. */
+  townStats: boolean
   /** Render the top-left compass as a live mini-map (off = the plain rose). */
   miniMap: boolean
   /** The mini-map's fixed zoom level — a state/regional overview, not street detail. */
@@ -39,6 +41,7 @@ export const ZOOM_SLEW_RANGE = { min: 0.2, max: 3, step: 0.1 } as const
 export const DEFAULT_DRIVE_PREFS: Readonly<DrivePrefs> = {
   ringCap: 14,
   labelInset: 12,
+  townStats: true,
   miniMap: true,
   miniMapZoom: 6,
   zoomMin: ZOOM_MIN,
@@ -77,6 +80,7 @@ export function parseDrivePrefs(raw: string | null): DrivePrefs {
   return {
     ringCap: int(obj.ringCap, RING_CAP_RANGE.min, RING_CAP_RANGE.max, d.ringCap),
     labelInset: int(obj.labelInset, LABEL_INSET_RANGE.min, LABEL_INSET_RANGE.max, d.labelInset),
+    townStats: bool(obj.townStats, d.townStats),
     miniMap: bool(obj.miniMap, d.miniMap),
     miniMapZoom: int(obj.miniMapZoom, MINI_MAP_ZOOM_RANGE.min, MINI_MAP_ZOOM_RANGE.max, d.miniMapZoom),
     zoomMin: num(obj.zoomMin, ZOOM_MIN_RANGE.min, ZOOM_MIN_RANGE.max, d.zoomMin),

@@ -373,6 +373,46 @@ export function getPointsElevation(signal?: AbortSignal): Promise<ElevationRespo
   return getJSON<ElevationResponse>('/api/points/elevation', signal)
 }
 
+/** One area metric's value and where it came from. */
+export interface RegionStat {
+  value: number
+  /** `acs` (Census 5-year) or `zillow`. */
+  source: string
+  /** The span the source states — `2020-2024`, `2026-10`. */
+  period: string
+}
+
+/** A headline stat: the value plus the region it resolved at. */
+export interface HeadlineStat extends RegionStat {
+  region_id: string
+  /** `place` = the town's own figure; anything else is a wider region's. */
+  kind: string
+  name: string
+}
+
+/** One layer of a settlement's region chain, with its own values. */
+export interface RegionLayer {
+  region_id: string
+  kind: string
+  name: string
+  stats: Record<string, RegionStat>
+}
+
+/** /api/places/<id>/stats — area statistics for one settlement. */
+export interface PlaceStatsResponse {
+  place_id: number
+  /** Metric (`income`, `home_value`) → headline; a metric with no data is absent. */
+  stats: Record<string, HeadlineStat>
+  /** The chain nearest-first: town, county, metro, state, US. */
+  layers: RegionLayer[]
+  synced_at: string | null
+}
+
+/** Area statistics for one settlement (the Drive HUD's current-town readout). */
+export function getPlaceStats(id: number, signal?: AbortSignal): Promise<PlaceStatsResponse> {
+  return getJSON<PlaceStatsResponse>(`/api/places/${id}/stats`, signal)
+}
+
 /** One settlement from /api/places/nearby (the GeoNames population slice). */
 export interface NearbyPlace {
   id: number

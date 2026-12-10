@@ -110,8 +110,17 @@ rung never fires — the town's county has ACS income for all but 24 towns
    the chain nearest-first with the metro inserted ahead of the state.
    Source preference lives in `api.db.REGION_METRIC_SOURCES`. Non-GeoNames
    and unlinked places answer empty, not 404.
-6. [ ] **HUD readout** — compact `$62k` / `$410k` beside the population in
-   the current-town row; a Drive HUD panel toggle.
+6. [x] **HUD readout** — built 2026-12-10: `INC $87k · HOME $942k` beside
+   the population (`lib/townStats.ts`, one `/stats` read per town change);
+   a wider region's figure reads dim with a `~` (`~$112k`, title names the
+   county). Toggle in the Drive HUD panel (`townStats` pref). **Narrow-HUD
+   fix:** on a 393 px phone the readout cell had *zero* width (speed + ALT +
+   TODAY + fullscreen already fill the row — true before this work), so the
+   readout now renders on its own line above the row when the HUD is under
+   520 px wide (a container query on `.drive-hud`), in the row otherwise.
+   Verified headless against the real laptop data: Boulder (own figures),
+   Edison NJ (county fallback), phone + tablet widths, no effect-loop
+   errors. **Not yet seen on the dash.**
 7. [ ] **Docs + deploy** — fold into places.md / frontend.md, run the chunk
    on the Pi, drop this file.
 8. [ ] **Crime indicator** — added 2026-12-10 (user); display settled (T6).
