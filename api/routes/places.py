@@ -30,6 +30,10 @@ sync, and the UI is expected to wear that age rather than present it as live.
   each kept within its population tier's visibility radius (the Drive
   compass read).
 * ``GET /api/places/<id>/photo`` — the cached Wikipedia thumbnail bytes.
+* ``GET /api/places/<id>/stats`` — area statistics (income, home value) for
+  one settlement: the headline value per metric with the region it came
+  from, plus every layer of the settlement's region chain (the Drive HUD's
+  current-town readout).
 * ``GET /api/places/events`` — occurrences (event × date × time window) in
   a calendar-date window, grouped per event. Dates are park-local
   ``YYYY-MM-DD`` strings as published — not the ms-UTC axis.
@@ -42,10 +46,12 @@ from __future__ import annotations
 import json
 import math
 import re
+import sqlite3
+from typing import Any
 
 from flask import Blueprint, Response, jsonify, request
 
-from api.db import get_connection, place_wiki_key
+from api.db import REGION_METRIC_SOURCES, get_connection, place_wiki_key, region_chain
 from api.params import bbox_point_where, parse_bbox, parse_limit
 from common.geo import POPULATION_TIER_MAX, haversine_m, initial_bearing_deg, population_tier
 
@@ -714,6 +720,125 @@ def get_place_photo(place_id: int):
                 headers={'Cache-Control': 'public, max-age=86400'},
             )
     return jsonify({'error': 'no photo'}), 404
+
+
+def _region_stats(
+    conn: sqlite3.Connection, region_ids: list[str]
+) -> tuple[dict[str, dict[str, dict[str, Any]]], str | None]:
+    """Read each region's value per metric, from its preferred source.
+
+    Args:
+        conn: An open connection with the sidecar attached.
+        region_ids: The regions to read.
+
+    Returns:
+        ``region_id → metric → {value, source, period}`` (a metric appears
+        only where some source has it), and the newest ``synced_at`` seen.
+    """
+    if not region_ids:
+        return {}, None
+    marks = ', '.join('?' for _ in region_ids)
+    rows = conn.execute(
+        'SELECT region_id, metric, source, value, period, synced_at '
+        f'FROM places_db.region_stats WHERE region_id IN ({marks})',
+        region_ids,
+    ).fetchall()
+    found: dict[tuple[str, str, str], sqlite3.Row] = {
+        (row['region_id'], row['metric'], row['source']): row for row in rows
+    }
+    stats: dict[str, dict[str, dict[str, Any]]] = {}
+    for rid in region_ids:
+        for metric, sources in REGION_METRIC_SOURCES.items():
+            hit = next((found[key] for s in sources if (key := (rid, metric, s)) in found), None)
+            if hit is not None:
+                stats.setdefault(rid, {})[metric] = {
+                    'value': hit['value'],
+                    'source': hit['source'],
+                    'period': hit['period'],
+                }
+    return stats, max((row['synced_at'] for row in rows), default=None)
+
+
+def town_stats(conn: sqlite3.Connection, source_id: str) -> dict[str, Any]:
+    """Area statistics for one GeoNames settlement.
+
+    ``stats`` is the headline per metric: the value at the first region of
+    the settlement's parent chain that has one, with that region's ``kind``
+    and ``name`` — a ``kind`` other than ``place`` means the figure is the
+    county's (or wider), which the UI marks. ``layers`` lists the whole
+    chain nearest-first, each with its own values, with the settlement's
+    metro inserted ahead of the state: a metro is context, never a fallback
+    (see ``regions.metro_id``).
+
+    Args:
+        conn: An open connection with the sidecar attached.
+        source_id: The settlement's GeoNames id.
+
+    Returns:
+        ``{'stats', 'layers', 'synced_at'}`` — empty when the settlement has
+        no region link (non-US, or imported before the stats tier).
+    """
+    link = conn.execute(
+        'SELECT region_id FROM places_db.town_regions WHERE source_id = ?', (source_id,)
+    ).fetchone()
+    chain = [dict(row) for row in region_chain(conn, link['region_id'])] if link else []
+    layers = list(chain)
+    metro_id = next((r['metro_id'] for r in chain if r['metro_id']), None)
+    metro = (
+        conn.execute(
+            'SELECT region_id, kind, name, parent_id, metro_id FROM places_db.regions '
+            'WHERE region_id = ?',
+            (metro_id,),
+        ).fetchone()
+        if metro_id
+        else None
+    )
+    if metro is not None:
+        at = next((i for i, r in enumerate(layers) if r['kind'] in ('state', 'us')), len(layers))
+        layers.insert(at, dict(metro))
+    by_region, synced_at = _region_stats(conn, [r['region_id'] for r in layers])
+    headline: dict[str, dict[str, Any]] = {}
+    for metric in REGION_METRIC_SOURCES:
+        for region in chain:
+            value = by_region.get(region['region_id'], {}).get(metric)
+            if value is not None:
+                headline[metric] = {
+                    **value,
+                    'region_id': region['region_id'],
+                    'kind': region['kind'],
+                    'name': region['name'],
+                }
+                break
+    return {
+        'stats': headline,
+        'layers': [
+            {
+                'region_id': r['region_id'],
+                'kind': r['kind'],
+                'name': r['name'],
+                'stats': by_region.get(r['region_id'], {}),
+            }
+            for r in layers
+        ],
+        'synced_at': synced_at,
+    }
+
+
+@places_bp.get('/api/places/<int:place_id>/stats')
+def get_place_stats(place_id: int):
+    """Area statistics for one settlement — see :func:`town_stats`.
+
+    Only GeoNames settlements carry a region link; any other place (a GNIS
+    hamlet, a park) answers with empty ``stats``/``layers`` rather than 404,
+    so the Drive HUD can ask about whatever town it is showing.
+    """
+    conn = get_connection()
+    row = conn.execute('SELECT source, source_id FROM places WHERE id = ?', (place_id,)).fetchone()
+    if row is None:
+        return jsonify({'error': 'place not found'}), 404
+    if row['source'] != 'geonames':
+        return jsonify({'place_id': place_id, 'stats': {}, 'layers': [], 'synced_at': None})
+    return jsonify({'place_id': place_id, **town_stats(conn, row['source_id'])})
 
 
 @places_bp.get('/api/places/events')

@@ -924,6 +924,14 @@ def place_wiki_key(details: Mapping[str, Any]) -> str | None:
 REGION_KINDS: tuple[str, ...] = ('place', 'county', 'metro', 'state', 'us')
 #: The root region's id — the national row every chain ends at.
 US_REGION_ID = 'us'
+#: Area metrics and, for each, its sources in read-preference order. A read
+#: takes the first source that has a value at a region before moving to the
+#: region's parent (home value: Zillow's current figure, else the lagged,
+#: owner-estimated ACS median).
+REGION_METRIC_SOURCES: dict[str, tuple[str, ...]] = {
+    'income': ('acs',),
+    'home_value': ('zillow', 'acs'),
+}
 #: Longest parent chain a read follows; real chains are at most six deep
 #: (borough → city → metro → state → US), so this only bounds a bad import.
 REGION_CHAIN_MAX = 8

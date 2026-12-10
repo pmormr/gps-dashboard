@@ -103,8 +103,13 @@ rung never fires — the town's county has ACS income for all but 24 towns
    to write when any source parses to nothing (the first live run saved
    that page as the 2025 table and silently dropped every ACS stat). Real
    end-to-end run on the laptop: 83,305 stat rows, 30,933 town links.
-5. [ ] **API** — `/api/places/nearby` rows carry the stats (null when
-   absent) plus which source each came from.
+5. [x] **API** — built 2026-12-10: `GET /api/places/<id>/stats`, a
+   dedicated read for one settlement (the nearby payload stays lean; the HUD
+   asks only when the current town changes). `stats` = the headline per
+   metric with the `kind`/`name` of the region it resolved at; `layers` =
+   the chain nearest-first with the metro inserted ahead of the state.
+   Source preference lives in `api.db.REGION_METRIC_SOURCES`. Non-GeoNames
+   and unlinked places answer empty, not 404.
 6. [ ] **HUD readout** — compact `$62k` / `$410k` beside the population in
    the current-town row; a Drive HUD panel toggle.
 7. [ ] **Docs + deploy** — fold into places.md / frontend.md, run the chunk
