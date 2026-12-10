@@ -24,6 +24,7 @@ from tools.import_town_stats import (
     ZillowRow,
     acs_period,
     build,
+    empty_sources,
     match_place,
     match_zillow_city,
     match_zillow_metros,
@@ -476,4 +477,19 @@ def test_read_towns_keeps_us_rows_with_admin_codes(client):
     load(conn, rows, [], source=GEONAMES_SOURCE, kind_ranks=GEONAMES_KIND_RANKS, force=True)
     assert read_towns(conn) == [
         Town('5419384', 'Denver', 'CO', 'Colorado', '031', 39.74, -104.98, 715_000)
+    ]
+
+
+def test_empty_sources_names_what_parsed_to_nothing():
+    places = {('CO', 'leadville'): [_place()]}
+    acs = {'income': ({'us': 80000.0}, '2020-2024'), 'home_value': ({'state:08': 1.0}, 'x')}
+    zillow = {'city': [_zillow('Leadville')], 'county': []}
+    assert empty_sources(places, {'08065': 'Lake County'}, {'1': 'A, CO'}, acs, zillow) == [
+        'ACS home_value',
+        'Zillow county',
+    ]
+    assert empty_sources({}, {}, {}, {}, {}) == [
+        'Gazetteer places',
+        'Gazetteer counties',
+        'CBSA delineation',
     ]

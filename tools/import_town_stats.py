@@ -777,6 +777,43 @@ def build(
     return out
 
 
+def empty_sources(
+    places: Mapping[tuple[str, str], Sequence[CensusPlace]],
+    counties: Mapping[str, str],
+    cbsa_titles: Mapping[str, str],
+    acs: Mapping[str, tuple[Mapping[str, float], str]],
+    zillow: Mapping[str, Sequence[ZillowRow]],
+) -> list[str]:
+    """Name the sources that parsed to nothing.
+
+    A download that saved an error page instead of the file parses to an
+    empty table; writing that would silently drop a whole metric.
+
+    Args:
+        places: The Gazetteer place index.
+        counties: County FIPS → name.
+        cbsa_titles: CBSA code → title.
+        acs: Metric → (values, period) from the ACS tables.
+        zillow: Zillow rows by file.
+
+    Returns:
+        Labels of the empty sources (an ACS table counts as empty without
+        its national row); an empty list when all are usable.
+    """
+    problems = [
+        label
+        for label, rows in (
+            ('Gazetteer places', places),
+            ('Gazetteer counties', counties),
+            ('CBSA delineation', cbsa_titles),
+        )
+        if not rows
+    ]
+    problems += [f'ACS {m}' for m, (values, _) in acs.items() if US_REGION_ID not in values]
+    problems += [f'Zillow {kind}' for kind, rows in zillow.items() if not rows]
+    return problems
+
+
 def check_sanity_floor(conn: sqlite3.Connection, incoming: int) -> None:
     """Guard the full replace against a gutted run.
 
@@ -912,6 +949,10 @@ def run(args: argparse.Namespace) -> int:
     zillow = {
         kind: read_zillow(paths[f'zillow_{kind}']) for kind in ('city', 'county', 'metro', 'state')
     }
+    empty = empty_sources(places, counties, cbsa_titles, acs, zillow)
+    if empty:
+        print(f'Source parsed to nothing: {", ".join(empty)} — not writing.', file=sys.stderr)
+        return 1
     built = build(towns, places, state_fips, counties, cbsa_titles, county_cbsa, acs, zillow)
     print_report(built)
     if args.dry_run:
