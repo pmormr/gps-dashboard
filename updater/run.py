@@ -13,7 +13,7 @@ on startup (exit :data:`updater.runs.BUSY_EXIT` when held), captures its
 output to a per-run log file, marks SIGTERM/Ctrl+C as ``cancelled``, and
 closes its row with the outcome. Flask only ever reads.
 
-Phase 2 jobs (plans/data-update-plan.md): nps/ridb/gnis/geonames/satcat fetch + import
+Phase 2 jobs (plans/data-update-plan.md): nps/ridb/gnis/geonames/townstats/satcat fetch + import
 directly; osm/wiki/phone import a *staged* file from the staging dir (the
 Phase 3 on-Pi OSM/wiki builds don't exist yet). The GNIS-after-OSM invariant
 stays warning-driven here — auto-chaining lands with the Phase 3 OSM chain.
@@ -90,6 +90,22 @@ def _job_geonames(force: bool) -> None:
     )
 
 
+def _job_townstats(force: bool) -> None:
+    """Download the Census + Zillow sources into staging and rebuild the region tier."""
+    from tools import import_town_stats
+
+    argv = [
+        part
+        for name, path in fetch.download_townstats().items()
+        for part in (f'--{name.replace("_", "-")}', str(path))
+    ]
+    code = import_town_stats.run(
+        import_town_stats.parse_args(argv + (['--force'] if force else []))
+    )
+    if code != 0:
+        raise RuntimeError(f'import_town_stats exited {code}')
+
+
 def _job_satcat(force: bool) -> None:
     """Force-refresh the CelesTrak SATCAT cache."""
     del force  # nothing destructive to floor-check
@@ -127,6 +143,7 @@ JOBS: dict[str, Callable[[bool], None]] = {
     'ridb': _job_ridb,
     'gnis': _job_gnis,
     'geonames': _job_geonames,
+    'townstats': _job_townstats,
     'satcat': _job_satcat,
     'osm': _job_osm,
     'wiki': _job_wiki,

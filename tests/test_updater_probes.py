@@ -72,6 +72,32 @@ def test_places_slice_scoped_to_source(conn: sqlite3.Connection) -> None:
     assert fresh.detail == {'rows': 3}
 
 
+def test_town_stats_probe(conn: sqlite3.Connection) -> None:
+    assert probes.town_stats(conn) == probes.Freshness(None, {'towns': 0, 'stats': 0})
+    conn.execute("INSERT INTO town_regions (source_id, region_id) VALUES ('1', 'place:0844320')")
+    conn.executemany(
+        'INSERT INTO region_stats (region_id, metric, source, value, period, synced_at) '
+        "VALUES ('place:0844320', ?, 'acs', 1, '2020-2024', ?)",
+        [('income', _OLD), ('home_value', _OLD)],
+    )
+    conn.commit()
+    assert probes.town_stats(conn) == probes.Freshness(_OLD, {'towns': 1, 'stats': 2})
+
+
+def test_town_stats_warns_when_older_than_geonames(
+    conn: sqlite3.Connection, hermetic_files: None
+) -> None:
+    _insert_places(conn, 'geonames', _OLD)
+    conn.execute(
+        'INSERT INTO region_stats (region_id, metric, source, value, period, synced_at) '
+        "VALUES ('us', 'income', 'acs', 1, '2020-2024', ?)",
+        (_OLDER,),
+    )
+    conn.commit()
+    by_id = {c['id']: c for c in chunks.status_payload(conn)['chunks']}
+    assert by_id['townstats']['warnings']
+
+
 def test_place_wiki_max_fetched(conn: sqlite3.Connection) -> None:
     assert probes.place_wiki(conn).synced_at is None
     _insert_wiki(conn, 'Q1', _OLDER)

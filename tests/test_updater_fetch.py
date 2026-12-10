@@ -104,3 +104,69 @@ def test_staged_detection(staging: Path) -> None:
     assert detail is not None
     assert detail['size_bytes'] == 10
     assert set(detail) == {'path', 'size_bytes', 'mtime_unix'}
+
+
+# --- town-stats sources -----------------------------------------------------------------
+
+
+def _acs_site(published: str) -> Any:
+    """A fake ``requests.get`` for the Census site: one vintage exists.
+
+    Every other URL gets what the real site sends for a missing file — a
+    200 HTML "Request Rejected" page.
+    """
+    asked: list[str] = []
+
+    def get(url: str, **kwargs: Any) -> _FakeResponse:
+        asked.append(url)
+        body = b'GEO_ID|B19013_E001|B19013_M001\n' if published in url else b'<html><head>'
+        return _FakeResponse([body], length=None)
+
+    get.asked = asked  # type: ignore[attr-defined]
+    return get
+
+
+def test_latest_acs_year_takes_the_newest_published(monkeypatch: pytest.MonkeyPatch) -> None:
+    site = _acs_site('/2024/')
+    monkeypatch.setattr(requests, 'get', site)
+    assert fetch.latest_acs_year(this_year=2026) == 2024
+    assert ['/2025/' in site.asked[0], '/2024/' in site.asked[1], len(site.asked)] == [
+        True,
+        True,
+        2,
+    ]
+
+
+def test_latest_acs_year_ignores_the_soft_200_error_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(requests, 'get', _acs_site('/none/'))
+    with pytest.raises(RuntimeError):
+        fetch.latest_acs_year(this_year=2026)
+
+
+def test_download_townstats_returns_every_importer_argument(
+    staging: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tools import import_town_stats
+
+    urls: list[str] = []
+
+    def fake_download(url: str, dest: Path, timeout: float = 60.0) -> Path:
+        urls.append(url)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b'x')
+        return dest
+
+    monkeypatch.setattr(fetch, 'latest_acs_year', lambda: 2024)
+    monkeypatch.setattr(fetch, 'download', fake_download)
+    files = fetch.download_townstats()
+    assert all(path.parent == staging / 'townstats' for path in files.values())
+    assert len({path.name for path in files.values()}) == len(files) == 9
+    assert any(url.endswith('acsdt5y2024-b19013.dat') for url in urls)
+    # The returned names are exactly the importer's required file arguments.
+    argv = [
+        part for name, path in files.items() for part in (f'--{name.replace("_", "-")}', str(path))
+    ]
+    args = import_town_stats.parse_args(argv)
+    assert Path(args.zillow_metro) == files['zillow_metro']

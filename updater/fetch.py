@@ -14,6 +14,7 @@ in :data:`STAGED_NAMES`.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,29 @@ GNIS_URL = (
 GEONAMES_DUMPS: tuple[str, ...] = ('US', 'CA', 'MX')
 GEONAMES_DUMP_URL = 'https://download.geonames.org/export/dump/{cc}.zip'
 GEONAMES_ADMIN1_URL = 'https://download.geonames.org/export/dump/admin1CodesASCII.txt'
+
+#: Town-stats sources (tools/import_town_stats.py). The ACS 5-year tables are
+#: published per vintage (end year) each winter; the newest one that exists
+#: is probed for rather than pinned, from last year back to the floor.
+ACS_TABLE_URL = (
+    'https://www2.census.gov/programs-surveys/acs/summary_file/{year}/'
+    'table-based-SF/data/5YRData/acsdt5y{year}-{table}.dat'
+)
+ACS_TABLES: dict[str, str] = {'acs_income': 'b19013', 'acs_home_value': 'b25077'}
+ACS_MIN_YEAR = 2023
+GAZETTEER_URL = (
+    'https://www2.census.gov/geo/docs/maps-data/data/gazetteer/'
+    '2024_Gazetteer/2024_Gaz_{kind}_national.zip'
+)
+CBSA_URL = (
+    'https://www2.census.gov/programs-surveys/metro-micro/geographies/'
+    'reference-files/2023/delineation-files/list1_2023.xlsx'
+)
+ZILLOW_ZHVI_URL = (
+    'https://files.zillowstatic.com/research/public_csvs/zhvi/'
+    '{level}_zhvi_uc_sfrcondo_tier_0.33_0.67_sm_sa_month.csv'
+)
+ZILLOW_LEVELS: tuple[str, ...] = ('City', 'County', 'Metro', 'State')
 
 #: Conventional staged filename per staged-import chunk: the producing tool's
 #: default output name (``tools/build_osm_pois.py`` / ``tools/fetch_wikipedia.py``)
@@ -151,3 +175,70 @@ def download_geonames() -> tuple[list[Path], Path]:
     ]
     admin1 = download(GEONAMES_ADMIN1_URL, staging_dir() / 'admin1CodesASCII.txt')
     return zips, admin1
+
+
+def _is_acs_table(url: str, timeout: float) -> bool:
+    """Whether ``url`` serves a real ACS table file.
+
+    The Census site answers a missing file with a 200 HTML "Request
+    Rejected" page, so the status code proves nothing — the first bytes
+    must be the table's ``GEO_ID|`` header.
+
+    Args:
+        url: A table-based summary file URL.
+        timeout: Request timeout in seconds.
+
+    Returns:
+        True when the body starts like a table file.
+    """
+    with requests.get(url, headers={'Range': 'bytes=0-63'}, stream=True, timeout=timeout) as resp:
+        if resp.status_code not in (200, 206):
+            return False
+        head = next(resp.iter_content(chunk_size=64), b'')
+    return bytes(head).startswith(b'GEO_ID|')
+
+
+def latest_acs_year(this_year: int | None = None, timeout: float = 30.0) -> int:
+    """Find the newest published ACS 5-year vintage.
+
+    Probes the first table's URL from last year down to :data:`ACS_MIN_YEAR`.
+
+    Args:
+        this_year: The current year (defaults to today's, UTC).
+        timeout: Per-request timeout in seconds.
+
+    Returns:
+        The vintage's end year.
+
+    Raises:
+        RuntimeError: When no vintage in the range serves a table.
+    """
+    year = this_year if this_year is not None else datetime.now(UTC).year
+    table = next(iter(ACS_TABLES.values()))
+    for candidate in range(year - 1, ACS_MIN_YEAR - 1, -1):
+        if _is_acs_table(ACS_TABLE_URL.format(year=candidate, table=table), timeout):
+            return candidate
+    raise RuntimeError(f'No ACS 5-year vintage found from {year - 1} back to {ACS_MIN_YEAR}')
+
+
+def download_townstats() -> dict[str, Path]:
+    """Fetch the town-stats sources (~150 MB: two ACS tables, Census name files, Zillow ZHVI).
+
+    Returns:
+        ``tools/import_town_stats.py`` argument name → staged file.
+    """
+    stage = staging_dir() / 'townstats'
+    year = latest_acs_year()
+    files: dict[str, Path] = {}
+    for arg, table in ACS_TABLES.items():
+        url = ACS_TABLE_URL.format(year=year, table=table)
+        files[arg] = download(url, stage / url.rsplit('/', 1)[1])
+    for arg, kind in (('gaz_places', 'place'), ('gaz_counties', 'counties')):
+        url = GAZETTEER_URL.format(kind=kind)
+        files[arg] = download(url, stage / url.rsplit('/', 1)[1])
+    files['cbsa'] = download(CBSA_URL, stage / CBSA_URL.rsplit('/', 1)[1])
+    for level in ZILLOW_LEVELS:
+        files[f'zillow_{level.lower()}'] = download(
+            ZILLOW_ZHVI_URL.format(level=level), stage / f'zhvi_{level.lower()}.csv'
+        )
+    return files

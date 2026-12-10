@@ -81,6 +81,25 @@ def places_slice(conn: sqlite3.Connection, source: str) -> Freshness:
     return Freshness(synced[0] if synced else None, {'rows': n})
 
 
+def town_stats(conn: sqlite3.Connection) -> Freshness:
+    """Freshness of the area-statistics region tier.
+
+    The import is one full-replace stamping a uniform ``synced_at`` on every
+    ``region_stats`` row, so a single-row read answers "when"; the linked-town
+    and stat counts are the sanity-floor context.
+
+    Args:
+        conn: An open connection with the places sidecar attached.
+
+    Returns:
+        The tier's freshness, with ``towns`` and ``stats`` counts in ``detail``.
+    """
+    synced = conn.execute('SELECT synced_at FROM region_stats LIMIT 1').fetchone()
+    towns = conn.execute('SELECT count(*) FROM town_regions').fetchone()[0]
+    stats = conn.execute('SELECT count(*) FROM region_stats').fetchone()[0]
+    return Freshness(synced[0] if synced else None, {'towns': towns, 'stats': stats})
+
+
 def place_wiki(conn: sqlite3.Connection) -> Freshness:
     """Freshness of the Wikipedia summary/thumbnail cache.
 

@@ -117,6 +117,17 @@ CHUNKS: tuple[Chunk, ...] = (
         probe=lambda conn: probes.places_slice(conn, 'geonames'),
     ),
     Chunk(
+        id='townstats',
+        label='Town stats (income + home value)',
+        section='places',
+        action='pi_run',
+        cadence='~seasonal',
+        transfer='~150 MB (Census + Zillow)',
+        stale_days=180,
+        probe=probes.town_stats,
+        deps=('geonames',),
+    ),
+    Chunk(
         id='wiki',
         label='Wikipedia cache',
         section='places',

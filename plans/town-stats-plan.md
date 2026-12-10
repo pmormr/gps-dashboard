@@ -94,10 +94,15 @@ rung never fires — the town's county has ACS income for all but 24 towns
    own starting region for income 91.8%, home value 93.9% (Zillow 71.1%,
    else ACS); 857 of 935 metros joined to Zillow. The far matches (47 beyond
    12 km) were read by hand — all the same real place.
-4. [ ] **Updater chunk** — `townstats` (`pi_run`, deps `geonames`), fetch +
-   job + probe, so it refreshes from `/data`. Downloads: ACS B19013 +
-   B25077 `.dat`, Gazetteer place + counties zips, the CBSA `list1` xlsx,
-   Zillow city / county / metro / state CSVs (~150 MB).
+4. [x] **Updater chunk** — built 2026-12-10: `townstats` (`pi_run`, deps
+   `geonames`, 180 d stale), `fetch.download_townstats` (nine files into
+   `staging/townstats/`, ~150 MB), `probes.town_stats`. The ACS vintage is
+   probed newest-first, not pinned. **Trap:** the Census site answers a
+   missing file with a *200* HTML "Request Rejected" page, so the probe
+   reads the first bytes for the `GEO_ID|` header, and the importer refuses
+   to write when any source parses to nothing (the first live run saved
+   that page as the 2025 table and silently dropped every ACS stat). Real
+   end-to-end run on the laptop: 83,305 stat rows, 30,933 town links.
 5. [ ] **API** — `/api/places/nearby` rows carry the stats (null when
    absent) plus which source each came from.
 6. [ ] **HUD readout** — compact `$62k` / `$410k` beside the population in
