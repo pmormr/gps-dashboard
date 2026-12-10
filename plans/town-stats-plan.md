@@ -82,11 +82,22 @@ rung never fires — the town's county has ACS income for all but 24 towns
    → starting region) in the places sidecar; `region_id()` + `region_chain()`
    in `api/db.py` (chain walk is depth-capped against a bad import). Small
    new tables — no column or index on the 7 GB `places` table.
-3. [ ] **Importer** — `tools/import_town_stats.py`: parse the ACS tables,
-   Gazetteer and Zillow CSV, join, full-replace the table. Pure helpers
-   under test.
+3. [x] **Importer** — built 2026-12-10: `tools/import_town_stats.py` (nine
+   local source files → full-replace of the three tables in one sidecar
+   transaction, sanity floor on the town links, `--dry-run` report). The
+   GeoNames import now keeps `admin1Code`/`admin2Code` in details — **the
+   `geonames` chunk must be re-run on the Pi before this importer finds any
+   towns.** Metro became a side link (`regions.metro_id`), not a parent: a
+   metro spans states, so it cannot sit in a chain that must reach each
+   town's own state. Real-data run on the laptop (30,933 US towns): 91.4%
+   start at a Census place, the rest at their county; a value at the town's
+   own starting region for income 91.8%, home value 93.9% (Zillow 71.1%,
+   else ACS); 857 of 935 metros joined to Zillow. The far matches (47 beyond
+   12 km) were read by hand — all the same real place.
 4. [ ] **Updater chunk** — `townstats` (`pi_run`, deps `geonames`), fetch +
-   job + probe, so it refreshes from `/data`.
+   job + probe, so it refreshes from `/data`. Downloads: ACS B19013 +
+   B25077 `.dat`, Gazetteer place + counties zips, the CBSA `list1` xlsx,
+   Zillow city / county / metro / state CSVs (~150 MB).
 5. [ ] **API** — `/api/places/nearby` rows carry the stats (null when
    absent) plus which source each came from.
 6. [ ] **HUD readout** — compact `$62k` / `$410k` beside the population in
@@ -125,6 +136,13 @@ key) covers it without the stale crosswalk:
   file. Bulk table downloads from the CDE site were not found scriptable.
 
 ## Flagged (not scoped)
+
+- **Townships are not Census places.** Most of the unmatched larger towns
+  are New England / Mid-Atlantic / Michigan towns and townships (Edison NJ,
+  Hamden CT, Amherst NY, Canton MI) — real municipalities that the Census
+  files as *county subdivisions*, so they show county figures today. A
+  `cousub` region kind (ACS summary level 060 + the Gazetteer cousub file)
+  would give them their own; Zillow already lists many as cities.
 
 - County-level fallback for unmatched towns and GNIS hamlets (the same ACS
   files carry county rows; GeoNames `admin2_code` is the county FIPS).

@@ -1,0 +1,479 @@
+"""Tests for the area-statistics importer (``tools/import_town_stats.py``).
+
+Covers the pure pieces — name normalisation, the source-file readers, the
+town → Census place / Zillow joins — and the build + full-replace write
+against the isolated temp sidecar (the ``client`` fixture).
+"""
+
+from __future__ import annotations
+
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from api.db import get_connection, region_chain
+from tools.import_places import GEONAMES_KIND_RANKS, GEONAMES_SOURCE, Place, load
+from tools.import_town_stats import (
+    MATCH_UNIQUE_MIN_POPULATION,
+    SANITY_MIN_ROWS,
+    Build,
+    CensusPlace,
+    SanityFloorError,
+    Town,
+    ZillowRow,
+    acs_period,
+    build,
+    match_place,
+    match_zillow_city,
+    match_zillow_metros,
+    norm_name,
+    read_acs_table,
+    read_cbsa,
+    read_gazetteer_counties,
+    read_gazetteer_places,
+    read_towns,
+    read_zillow,
+    split_place_name,
+    write,
+)
+
+
+def _town(
+    name: str = 'Leadville',
+    state: str = 'CO',
+    county: str = '065',
+    lat: float = 39.25,
+    lon: float = -106.29,
+    population: int = 2600,
+    source_id: str = '1',
+) -> Town:
+    """Build a town with Leadville-shaped defaults."""
+    return Town(source_id, name, state, 'Colorado', county, lat, lon, population)
+
+
+def _place(
+    geoid: str = '0844320',
+    name: str = 'Leadville',
+    state: str = 'CO',
+    lat: float = 39.25,
+    lon: float = -106.29,
+    radius_km: float = 1.0,
+) -> CensusPlace:
+    """Build a Census place with Leadville-shaped defaults."""
+    return CensusPlace(geoid, name, state, lat, lon, radius_km)
+
+
+def _zillow(name: str, state: str = 'CO', county: str = '', value: float = 1.0) -> ZillowRow:
+    """Build a Zillow city row."""
+    return ZillowRow(name, state, county, '', 'city', value, '2026-10')
+
+
+def _xlsx(path: Path, rows: list[list[str]]) -> Path:
+    """Write a minimal one-sheet xlsx whose cells are all shared strings."""
+    strings = sorted({cell for row in rows for cell in row})
+    ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+    shared = ''.join(f'<si><t>{s}</t></si>' for s in strings)
+    body = ''
+    for r, row in enumerate(rows, start=1):
+        cells = ''.join(
+            f'<c r="{chr(65 + c)}{r}" t="s"><v>{strings.index(cell)}</v></c>'
+            for c, cell in enumerate(row)
+            if cell
+        )
+        body += f'<row r="{r}">{cells}</row>'
+    with zipfile.ZipFile(path, 'w') as zf:
+        zf.writestr('xl/sharedStrings.xml', f'<sst xmlns="{ns}">{shared}</sst>')
+        zf.writestr(
+            'xl/worksheets/sheet1.xml',
+            f'<worksheet xmlns="{ns}"><sheetData>{body}</sheetData></worksheet>',
+        )
+    return path
+
+
+# --- names ------------------------------------------------------------------------------
+
+
+def test_norm_name_folds_abbreviations_and_punctuation():
+    assert norm_name('St. Louis') == norm_name('Saint Louis') == 'st louis'
+    assert norm_name('Mount Vernon') == norm_name('Mt. Vernon')
+    assert norm_name('Winston-Salem') == 'winston salem'
+    assert norm_name("Coeur d'Alene") == 'coeur dalene'
+    assert norm_name('Louisville/Jefferson County') == 'louisville jefferson county'
+
+
+def test_split_place_name_strips_the_suffix():
+    assert split_place_name('Leadville city') == ('Leadville', None)
+    assert split_place_name('Boise City city') == ('Boise City', None)
+    assert split_place_name('Abanda CDP') == ('Abanda', None)
+
+
+def test_split_place_name_short_form_for_consolidated_governments():
+    assert split_place_name('Nashville-Davidson metropolitan government (balance)') == (
+        'Nashville-Davidson',
+        'Nashville',
+    )
+    assert split_place_name('Lexington-Fayette urban county') == ('Lexington-Fayette', 'Lexington')
+    assert split_place_name('Louisville/Jefferson County metro government (balance)') == (
+        'Louisville/Jefferson County',
+        'Louisville',
+    )
+    # A plain hyphenated town keeps its whole name and gets no short form.
+    assert split_place_name('Winston-Salem city') == ('Winston-Salem', None)
+    # "(balance)" alone: the base is already the short name.
+    assert split_place_name('Indianapolis city (balance)') == ('Indianapolis', None)
+
+
+# --- readers ----------------------------------------------------------------------------
+
+
+def test_read_gazetteer_places_indexes_base_and_short_names(tmp_path):
+    path = tmp_path / 'places.txt'
+    path.write_text(
+        'USPS\tGEOID\tANSICODE\tNAME\tLSAD\tFUNCSTAT\tALAND\tAWATER\tALAND_SQMI\tAWATER_SQMI'
+        '\tINTPTLAT\tINTPTLONG   \n'
+        'CO\t0844320\t1\tLeadville city\t25\tA\t3141592\t0\t1\t0\t39.25\t-106.29   \n'
+        'TN\t4752006\t2\tNashville-Davidson metropolitan government (balance)\t00\tA'
+        '\t1231720706\t55955372\t1\t1\t36.17\t-86.78\n'
+        'XX\t9900000\t3\tBroken city\t25\tA\tn/a\t0\t1\t0\t1\t1\n'
+    )
+    index, state_fips = read_gazetteer_places(path)
+    assert state_fips == {'CO': '08', 'TN': '47'}
+    (leadville,) = index[('CO', 'leadville')]
+    assert leadville.geoid == '0844320' and leadville.radius_km == pytest.approx(1.0, abs=1e-3)
+    assert index[('TN', 'nashville')] == index[('TN', 'nashville davidson')]
+    assert index[('TN', 'nashville')][0].name == 'Nashville'
+
+
+def test_read_gazetteer_counties_from_zip(tmp_path):
+    path = tmp_path / 'counties.zip'
+    with zipfile.ZipFile(path, 'w') as zf:
+        zf.writestr('c.txt', 'USPS\tGEOID\tANSICODE\tNAME\nCO\t08065\t1\tLake County\n')
+    assert read_gazetteer_counties(path) == {'08065': 'Lake County'}
+
+
+def test_acs_period_from_file_name():
+    assert acs_period(Path('acsdt5y2024-b19013.dat')) == '2020-2024'
+    assert acs_period(Path('income.dat')) == '5-year'
+
+
+def test_read_acs_table_keeps_the_region_kinds_and_drops_no_value_codes(tmp_path):
+    path = tmp_path / 'acsdt5y2024-b19013.dat'
+    path.write_text(
+        'GEO_ID|B19013_E001|B19013_M001\n'
+        '0100000US|80734|166\n'
+        '0100089US|59300|550\n'
+        '0400000US08|95470|500\n'
+        '0500000US08065|96575|9000\n'
+        '1600000US0844320|86350|12000\n'
+        '1600000US0800001|-666666666|-222222222\n'
+        '310M700US19740|105000|900\n'
+        '1400000US08065961700|70000|8000\n'
+    )
+    assert read_acs_table(path) == {
+        'us': 80734.0,
+        'state:08': 95470.0,
+        'county:08065': 96575.0,
+        'place:0844320': 86350.0,
+        'metro:19740': 105000.0,
+    }
+
+
+def test_read_cbsa_maps_counties_to_metros(tmp_path):
+    path = _xlsx(
+        tmp_path / 'list1.xlsx',
+        [
+            ['Table with a title row'],
+            [
+                'CBSA Code',
+                'CBSA Title',
+                'Metropolitan/Micropolitan Statistical Area',
+                'FIPS State Code',
+                'FIPS County Code',
+            ],
+            ['19740', 'Denver-Aurora-Centennial, CO', 'Metropolitan Statistical Area', '08', '031'],
+            ['19740', 'Denver-Aurora-Centennial, CO', 'Metropolitan Statistical Area', '08', '001'],
+            ['Note: a footnote row'],
+        ],
+    )
+    titles, counties = read_cbsa(path)
+    assert titles == {'19740': 'Denver-Aurora-Centennial, CO'}
+    assert counties == {'08031': '19740', '08001': '19740'}
+
+
+def test_read_cbsa_without_a_header_row_raises(tmp_path):
+    with pytest.raises(ValueError):
+        read_cbsa(_xlsx(tmp_path / 'bad.xlsx', [['nothing', 'useful']]))
+
+
+def test_read_zillow_keeps_the_latest_month_and_skips_stale_series(tmp_path):
+    path = tmp_path / 'city.csv'
+    path.write_text(
+        'RegionID,SizeRank,RegionName,RegionType,StateName,State,Metro,CountyName,'
+        '2026-06-30,2026-07-31,2026-08-31,2026-09-30,2026-10-31\n'
+        '1,0,Leadville,city,CO,CO,,Lake County,1,2,3,4,497932.5\n'
+        '2,1,Lagging,city,CO,CO,,Lake County,1,2,3,400000,\n'
+        '3,2,Stale,city,CO,CO,,Lake County,1,,,,\n'
+    )
+    rows = read_zillow(path)
+    assert [(r.name, r.value, r.period) for r in rows] == [
+        ('Leadville', 497932.5, '2026-10'),
+        ('Lagging', 400000.0, '2026-09'),
+    ]
+    assert rows[0].state == 'CO' and rows[0].county_name == 'Lake County'
+
+
+def test_read_zillow_county_rows_carry_the_fips(tmp_path):
+    path = tmp_path / 'county.csv'
+    path.write_text(
+        'RegionID,SizeRank,RegionName,RegionType,StateName,State,Metro,StateCodeFIPS,'
+        'MunicipalCodeFIPS,2026-10-31\n'
+        '1,0,Lake County,county,CO,CO,,8,65,508652\n'
+    )
+    (row,) = read_zillow(path)
+    assert row.county_fips == '08065' and row.kind == 'county'
+
+
+# --- matching ---------------------------------------------------------------------------
+
+
+def test_match_place_takes_the_nearest_same_named_place():
+    near, far = _place(geoid='A'), _place(geoid='B', lat=40.5)
+    assert match_place(_town(), {('CO', 'leadville'): [far, near]}) is near
+
+
+def test_match_place_rejects_a_namesake_out_of_range():
+    index = {('CO', 'leadville'): [_place(lat=40.5)]}
+    assert match_place(_town(), index) is None
+    assert match_place(_town(state='UT'), index) is None
+
+
+def test_match_place_cut_grows_with_the_place():
+    # ~16 km from the internal point: inside a sprawling city, outside a small one.
+    town = _town(name='Los Angeles', state='CA', lat=34.05, lon=-118.24, population=3_800_000)
+    sprawl = _place(name='Los Angeles', state='CA', lat=34.02, lon=-118.41, radius_km=20.0)
+    small = _place(name='Los Angeles', state='CA', lat=34.02, lon=-118.41, radius_km=2.0)
+    decoy = _place(geoid='X', name='Los Angeles', state='CA', lat=36.0, lon=-120.0)
+    assert match_place(town, {('CA', 'los angeles'): [sprawl, decoy]}) is sprawl
+    assert match_place(town, {('CA', 'los angeles'): [small, decoy]}) is None
+
+
+def test_match_place_unique_name_reaches_further_for_a_large_town():
+    # San Francisco's internal point sits ~54 km offshore.
+    place = _place(name='San Francisco', state='CA', lat=37.727, lon=-123.032, radius_km=13.8)
+    index = {('CA', 'san francisco'): [place]}
+    city = _town(name='San Francisco', state='CA', lat=37.77, lon=-122.42, population=800_000)
+    assert match_place(city, index) is place
+    village = _town(
+        name='San Francisco',
+        state='CA',
+        lat=37.77,
+        lon=-122.42,
+        population=MATCH_UNIQUE_MIN_POPULATION - 1,
+    )
+    assert match_place(village, index) is None
+
+
+def test_match_place_uses_the_alias_table():
+    place = _place(name='Boise City', state='ID', lat=43.6, lon=-116.2, radius_km=8.0)
+    town = _town(name='Boise', state='ID', lat=43.61, lon=-116.2, population=235_000)
+    assert match_place(town, {('ID', 'boise city'): [place]}) is place
+
+
+def test_match_zillow_city_by_town_then_place_name():
+    town, place = _town(name='Boise', state='ID'), _place(name='Boise City', state='ID')
+    row = _zillow('Boise City', 'ID')
+    assert match_zillow_city(town, place, 'Ada County', {('ID', 'boise city'): [row]}) is row
+    assert match_zillow_city(town, place, 'Ada County', {}) is None
+
+
+def test_match_zillow_city_same_name_resolves_by_county():
+    lake, park = (
+        _zillow('Georgetown', county='Lake County'),
+        _zillow('Georgetown', county='Park County'),
+    )
+    cities = {('CO', 'georgetown'): [lake, park]}
+    town, place = _town(name='Georgetown'), _place(name='Georgetown')
+    assert match_zillow_city(town, place, 'Park County', cities) is park
+    assert match_zillow_city(town, place, '', cities) is None
+    assert match_zillow_city(town, place, 'Clear Creek County', cities) is None
+
+
+def test_match_zillow_metros_by_lead_city_and_state():
+    titles = {
+        '19740': 'Denver-Aurora-Centennial, CO',
+        '49180': 'Winston-Salem, NC',
+        '35620': 'New York-Newark-Jersey City, NY-NJ',
+        '99999': 'Nowhere, ZZ',
+    }
+    denver = ZillowRow('Denver, CO', 'CO', '', '', 'msa', 1.0, '2026-10')
+    winston = ZillowRow('Winston-Salem, NC', 'NC', '', '', 'msa', 2.0, '2026-10')
+    new_york = ZillowRow('New York, NY', 'NY', '', '', 'msa', 3.0, '2026-10')
+    newark = ZillowRow('Newark, NJ', 'NJ', '', '', 'msa', 4.0, '2026-10')
+    matched = match_zillow_metros(titles, [denver, winston, new_york, newark])
+    assert matched == {'19740': denver, '49180': winston, '35620': new_york}
+
+
+# --- build + write ----------------------------------------------------------------------
+
+
+def _build() -> Build:
+    """Build a tier from two Colorado towns and one New York borough."""
+    towns = [
+        _town(),
+        _town(name='Twin Lakes', lat=39.08, lon=-106.38, population=200, source_id='2'),
+        Town('3', 'Brooklyn', 'NY', 'New York', '047', 40.65, -73.95, 2_700_000),
+        Town('4', 'New York City', 'NY', 'New York', '', 40.71, -74.0, 8_800_000),
+    ]
+    places = {
+        ('CO', 'leadville'): [_place()],
+        ('NY', 'new york'): [
+            CensusPlace('3651000', 'New York', 'NY', 40.66, -73.94, 19.0),
+        ],
+    }
+    acs_income = {
+        'us': 80000.0,
+        'state:08': 95000.0,
+        'county:08065': 96000.0,
+        'place:0844320': 86000.0,
+        'place:0899999': 1.0,
+    }
+    return build(
+        towns,
+        places,
+        {'CO': '08', 'NY': '36'},
+        {'08065': 'Lake County', '36047': 'Kings County'},
+        {'35620': 'New York-Newark-Jersey City, NY-NJ'},
+        {'36047': '35620'},
+        {'income': (acs_income, '2020-2024')},
+        {
+            'city': [_zillow('Leadville', county='Lake County', value=497000.0)],
+            'county': [ZillowRow('Lake County', 'CO', '', '08065', 'county', 508000.0, '2026-10')],
+            'metro': [
+                ZillowRow('United States', '', '', '', 'country', 364000.0, '2026-10'),
+                ZillowRow('New York, NY', 'NY', '', '', 'msa', 700000.0, '2026-10'),
+            ],
+            'state': [ZillowRow('Colorado', '', '', '', 'state', 524000.0, '2026-10')],
+        },
+    )
+
+
+def test_build_links_each_town_to_its_starting_region():
+    built = _build()
+    assert dict(built.town_regions) == {
+        '1': 'place:0844320',
+        '2': 'county:08065',  # no Census place: starts at its county
+        '3': 'county:36047',
+        '4': 'place:3651000',
+    }
+
+
+def test_build_regions_and_parents():
+    regions = {row[0]: row for row in _build().regions}
+    assert regions['place:0844320'][1:] == ('place', 'Leadville', 'county:08065', None)
+    assert regions['county:08065'][1:] == ('county', 'Lake County', 'state:08', None)
+    assert regions['state:08'][1:] == ('state', 'Colorado', 'us', None)
+    # A borough's parent is the city; the city's is the state; both carry the metro.
+    assert regions['county:36047'][3:] == ('place:3651000', 'metro:35620')
+    assert regions['place:3651000'][3:] == ('state:36', 'metro:35620')
+    assert regions['metro:35620'][1] == 'metro'
+    # Only places a town matched become regions.
+    assert 'place:0899999' not in regions
+
+
+def test_build_stats_only_for_known_regions():
+    stats = {(rid, metric, source): value for rid, metric, source, value, _ in _build().stats}
+    assert stats[('place:0844320', 'income', 'acs')] == 86000.0
+    assert stats[('place:0844320', 'home_value', 'zillow')] == 497000.0
+    assert stats[('county:08065', 'home_value', 'zillow')] == 508000.0
+    assert stats[('state:08', 'home_value', 'zillow')] == 524000.0
+    assert stats[('us', 'home_value', 'zillow')] == 364000.0
+    assert stats[('metro:35620', 'home_value', 'zillow')] == 700000.0
+    assert not any(rid == 'place:0899999' for rid, _, _ in stats)
+
+
+def test_write_replaces_the_tier_and_the_chain_reads_back(client):
+    conn = get_connection()
+    conn.execute(
+        'INSERT INTO places_db.regions (region_id, kind, name, parent_id) '
+        "VALUES ('place:old', 'place', 'Old', NULL)"
+    )
+    conn.commit()
+    write(conn, _build())
+    assert region_chain(conn, 'place:old') == []
+    assert [r['name'] for r in region_chain(conn, 'place:0844320')] == [
+        'Leadville',
+        'Lake County',
+        'Colorado',
+        'United States',
+    ]
+    assert [r['kind'] for r in region_chain(conn, 'county:36047')] == [
+        'county',
+        'place',
+        'state',
+        'us',
+    ]
+    row = conn.execute(
+        "SELECT value, period FROM places_db.region_stats WHERE region_id = 'place:0844320' "
+        "AND metric = 'home_value' AND source = 'zillow'"
+    ).fetchone()
+    assert (row['value'], row['period']) == (497000.0, '2026-10')
+
+
+def test_write_refuses_a_gutted_replace_unless_forced(client):
+    conn = get_connection()
+    conn.executemany(
+        'INSERT INTO places_db.town_regions (source_id, region_id) VALUES (?, ?)',
+        [(str(i), 'us') for i in range(SANITY_MIN_ROWS)],
+    )
+    conn.commit()
+    with pytest.raises(SanityFloorError):
+        write(conn, _build())
+    assert conn.execute('SELECT count(*) FROM places_db.town_regions').fetchone()[0] == (
+        SANITY_MIN_ROWS
+    )
+    write(conn, _build(), force=True)
+    assert conn.execute('SELECT count(*) FROM places_db.town_regions').fetchone()[0] == 4
+
+
+def test_read_towns_keeps_us_rows_with_admin_codes(client):
+    conn = get_connection()
+    rows = [
+        Place(
+            'populated_place',
+            '5419384',
+            None,
+            'Denver',
+            39.74,
+            -104.98,
+            'City',
+            {'country': 'US', 'region': 'Colorado', 'admin1Code': 'CO', 'admin2Code': '031'},
+            population=715_000,
+        ),
+        Place(
+            'populated_place',
+            '6173331',
+            None,
+            'Vancouver',
+            49.25,
+            -123.12,
+            'City',
+            {'country': 'CA', 'region': 'British Columbia', 'admin1Code': '02'},
+            population=600_000,
+        ),
+        Place(
+            'populated_place',
+            '1',
+            None,
+            'Legacy',
+            40.0,
+            -105.0,
+            'Village',
+            {'country': 'US', 'region': 'Colorado'},
+            population=700,
+        ),
+    ]
+    load(conn, rows, [], source=GEONAMES_SOURCE, kind_ranks=GEONAMES_KIND_RANKS, force=True)
+    assert read_towns(conn) == [
+        Town('5419384', 'Denver', 'CO', 'Colorado', '031', 39.74, -104.98, 715_000)
+    ]
