@@ -1255,6 +1255,8 @@ def parse_geonames_row(record: dict[str, str], admin1: dict[str, str]) -> Place 
             'population': population,
             'region': region or None,
             'country': country or None,
+            'admin1Code': admin1_code or None,
+            'admin2Code': (record.get('admin2_code') or '').strip() or None,
             'elevation': int(elevation_text) if elevation_text.lstrip('-').isdigit() else None,
             'timezone': (record.get('timezone') or '').strip() or None,
         }

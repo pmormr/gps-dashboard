@@ -512,6 +512,8 @@ def test_parse_geonames_state_capital() -> None:
         'population': 715522,
         'region': 'Colorado',
         'country': 'US',
+        'admin1Code': 'CO',
+        'admin2Code': '031',
         'elevation': 1609,
         'timezone': 'America/Denver',
     }
