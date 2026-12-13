@@ -825,6 +825,18 @@ def _init_places_schema(conn: sqlite3.Connection) -> None:
             PRIMARY KEY (region_id, metric, source)
         ) WITHOUT ROWID;
 
+        -- A region's metric over time — one value per period (a calendar year
+        -- for the crime history). The current figure stays in region_stats;
+        -- this is the trail behind it, replaced per source like it.
+        CREATE TABLE IF NOT EXISTS places_db.region_series (
+            region_id TEXT NOT NULL,
+            metric    TEXT NOT NULL,
+            source    TEXT NOT NULL,
+            period    TEXT NOT NULL,
+            value     REAL NOT NULL,
+            PRIMARY KEY (region_id, metric, source, period)
+        ) WITHOUT ROWID;
+
         -- A settlement's starting region, keyed by the GeoNames id
         -- (places.source_id where source = 'geonames'), NOT places.id — the
         -- GeoNames slice is full-replaced on import, so row ids do not last.

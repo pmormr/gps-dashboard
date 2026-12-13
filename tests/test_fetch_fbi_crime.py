@@ -1,7 +1,8 @@
 """Tests for the FBI crime pull's pure pieces (``tools/fetch_fbi_crime.py``).
 
 Key resolution, the agency-list flattening, the per-call reduction (complete
-years only), the resume file, and the transfer-document assembly — no network.
+years only), the incremental year windows and record merging, the resume
+file, and the transfer-document assembly — no network.
 """
 
 from __future__ import annotations
@@ -15,12 +16,15 @@ import pytest
 
 from tools.fetch_fbi_crime import (
     KEY_NAME,
+    START_YEAR,
     compile_output,
     load_progress,
+    merge_record,
+    needed_window,
     parse_agencies,
-    pool_years,
     reduce_offense,
     resolve_api_key,
+    year_span,
 )
 
 YEARS = [2023, 2024, 2025]
@@ -70,9 +74,10 @@ def test_resolve_api_key_missing_everywhere_exits(
         resolve_api_key(None, tmp_path / 'absent')
 
 
-def test_pool_years_defaults_to_the_last_complete_year() -> None:
-    assert pool_years(today=datetime(2026, 12, 13, tzinfo=UTC)) == [2023, 2024, 2025]
-    assert pool_years(2024) == [2022, 2023, 2024]
+def test_year_span_runs_from_the_start_year_to_the_last_complete_year() -> None:
+    span = year_span(today=datetime(2026, 12, 13, tzinfo=UTC))
+    assert (span[0], span[-1]) == (START_YEAR, 2025)
+    assert year_span(2024, 2022) == [2022, 2023, 2024]
 
 
 def test_parse_agencies_keeps_city_and_county_once() -> None:
@@ -111,14 +116,16 @@ def test_parse_agencies_keeps_city_and_county_once() -> None:
     }
 
 
-def test_reduce_offense_pools_complete_years() -> None:
+def test_reduce_offense_keeps_each_complete_year() -> None:
     actuals = {**_months(2023, 1), **_months(2024, 2), **_months(2025, 3)}
     population = {**_months(2023, 6500), **_months(2024, 6600), **_months(2025, 6700)}
     reduced = reduce_offense(_payload(actuals, population), 'Powell Police Department', YEARS)
-    assert reduced['count'] == 12 * (1 + 2 + 3)
-    assert reduced['person_years'] == 6500 + 6600 + 6700
-    assert reduced['years'] == YEARS
-    assert reduced['us_rate'] == pytest.approx(12 * (30.0 + 31.0 + 29.0) / 3)
+    assert reduced['years'] == {'2023': [12, 6500], '2024': [24, 6600], '2025': [36, 6700]}
+    assert reduced['us'] == {
+        '2023': pytest.approx(360.0),
+        '2024': pytest.approx(372.0),
+        '2025': pytest.approx(348.0),
+    }
 
 
 def test_reduce_offense_skips_partial_and_unpopulated_years() -> None:
@@ -129,48 +136,78 @@ def test_reduce_offense_skips_partial_and_unpopulated_years() -> None:
     }
     population = {**_months(2023, 6500), **_months(2024, 6600), **_months(2025, 6700)}
     reduced = reduce_offense(_payload(actuals, population), 'Powell Police Department', YEARS)
-    assert (reduced['count'], reduced['person_years'], reduced['years']) == (12, 6500, [2023])
+    assert reduced['years'] == {'2023': [12, 6500]}
     # A complete year with no population cannot make a rate.
     no_pop = reduce_offense(
         _payload(_months(2023, 1), _months(2023, 0)), 'Powell Police Department', YEARS
     )
-    assert no_pop['person_years'] == 0 and no_pop['years'] == []
+    assert no_pop['years'] == {}
 
 
 def test_reduce_offense_unknown_agency_is_empty() -> None:
     reduced = reduce_offense(_payload(_months(2023, 1), _months(2023, 6500)), 'Elsewhere PD', YEARS)
-    assert reduced['count'] == 0 and reduced['person_years'] == 0
-    assert reduced['us_rate'] is not None
+    assert reduced['years'] == {} and reduced['us']
 
 
-def test_load_progress_filters_by_span_and_survives_a_torn_line(tmp_path: Path) -> None:
-    path = tmp_path / 'progress.jsonl'
-    keep = {'span': '2023-2025', 'ori': 'A', 'offense': 'violent-crime', 'reduced': {'count': 1}}
-    other = {'span': '2022-2024', 'ori': 'B', 'offense': 'violent-crime', 'reduced': {'count': 2}}
-    path.write_text(json.dumps(keep) + '\n' + json.dumps(other) + '\n{"span": "2023-20')
-    assert load_progress(path, YEARS) == {('A', 'violent-crime'): {'count': 1}}
-    assert load_progress(tmp_path / 'absent.jsonl', YEARS) == {}
+def test_needed_window_asks_only_for_what_is_missing() -> None:
+    assert needed_window(None, YEARS) == (2023, 2025)
+    assert needed_window({'from': 2023, 'to': 2025}, YEARS) is None
+    assert needed_window({'from': 2000, 'to': 2026}, YEARS) is None
+    # Ends early: extend from its last year, which is asked again for revisions.
+    assert needed_window({'from': 2023, 'to': 2024}, YEARS) == (2024, 2025)
+    # Starts late: the whole span again.
+    assert needed_window({'from': 2024, 'to': 2025}, YEARS) == (2023, 2025)
 
 
-def test_compile_output_keeps_agencies_with_usable_data() -> None:
+def test_merge_record_replaces_the_asked_years_and_keeps_the_rest() -> None:
+    old = {
+        'ori': 'A',
+        'offense': 'violent-crime',
+        'from': 2023,
+        'to': 2024,
+        'years': {'2023': [10, 6500], '2024': [11, 6600]},
+        'us': {'2023': 360.0, '2024': 372.0},
+    }
+    fresh = {'years': {'2025': [12, 6700]}, 'us': {'2024': 370.0, '2025': 348.0}}
+    merged = merge_record(old, fresh, 'A', 'violent-crime', (2024, 2025))
+    assert (merged['from'], merged['to']) == (2023, 2025)
+    # 2024 was re-asked and the agency no longer reports it: it drops out.
+    assert merged['years'] == {'2023': [10, 6500], '2025': [12, 6700]}
+    assert merged['us'] == {'2023': 360.0, '2024': 370.0, '2025': 348.0}
+    first = merge_record(None, fresh, 'A', 'violent-crime', (2024, 2025))
+    assert (first['from'], first['to'], first['ori']) == (2024, 2025, 'A')
+
+
+def test_load_progress_takes_the_last_record_and_survives_a_torn_line(tmp_path: Path) -> None:
+    path = tmp_path / 'calls.jsonl'
+    early = {'ori': 'A', 'offense': 'violent-crime', 'from': 2023, 'to': 2024, 'years': {}}
+    late = {**early, 'to': 2025, 'years': {'2025': [1, 2]}}
+    path.write_text(json.dumps(early) + '\n' + json.dumps(late) + '\n{"ori": "B", "off')
+    assert load_progress(path) == {('A', 'violent-crime'): late}
+    assert load_progress(tmp_path / 'absent.jsonl') == {}
+
+
+def test_compile_output_keeps_agencies_with_a_complete_year() -> None:
     agencies = [
         {'ori': 'A', 'name': 'A PD', 'type': 'City', 'state': 'WY', 'counties': 'X'},
         {'ori': 'B', 'name': 'B PD', 'type': 'City', 'state': 'WY', 'counties': 'X'},
         {'ori': 'C', 'name': 'C PD', 'type': 'City', 'state': 'WY', 'counties': 'X'},
     ]
-    done = {
+    done: dict[tuple[str, str], dict[str, Any]] = {
         ('A', 'violent-crime'): {
-            'count': 6,
-            'person_years': 3000,
-            'years': YEARS,
-            'us_rate': 360.0,
+            'years': {'2019': [9, 900], '2024': [2, 1000], '2025': [4, 1000]},
+            'us': {'2024': 363.0, '2025': 330.0},
         },
-        ('A', 'property-crime'): {'count': 0, 'person_years': 0, 'years': [], 'us_rate': 1750.0},
-        ('B', 'violent-crime'): {'count': 0, 'person_years': 0, 'years': [], 'us_rate': 360.0},
+        ('A', 'property-crime'): {'years': {}, 'us': {'2025': 1552.0}},
+        ('B', 'violent-crime'): {'years': {}, 'us': {'2025': 330.0}},
     }
     out = compile_output(agencies, done, YEARS)
-    assert out['period'] == '2023-2025'
-    assert out['us'] == {'violent-crime': 360.0, 'property-crime': 1750.0}
+    assert out['years'] == [2023, 2025]
+    assert out['us'] == {
+        'violent-crime': {'2024': 363.0, '2025': 330.0},
+        'property-crime': {'2025': 1552.0},
+    }
     (row,) = out['agencies']
     assert row['ori'] == 'A'
-    assert row['offenses'] == {'violent-crime': {'count': 6, 'person_years': 3000, 'years': 3}}
+    # 2019 is on disk but outside the wanted span.
+    assert row['offenses'] == {'violent-crime': {'2024': [2, 1000], '2025': [4, 1000]}}

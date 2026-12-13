@@ -1,16 +1,18 @@
 """Import FBI crime rates into the sidecar's region tier.
 
-Reads the transfer file ``tools/fetch_fbi_crime.py`` writes (pooled offense
-counts per law-enforcement agency) and turns it into ``violent_crime`` /
-``property_crime`` rows in ``region_stats`` (source ``fbi``, value = offenses
-per 100,000 residents per year). Only the ``fbi`` rows are replaced; the
-regions and town links are the town-stats importer's
-(``tools/import_town_stats.py``), which must have run first.
+Reads the transfer file ``tools/fetch_fbi_crime.py`` writes (offense counts
+and served population per law-enforcement agency per year) and turns it into
+``violent_crime`` / ``property_crime`` figures (source ``fbi``, offenses per
+100,000 residents per year): the current figure in ``region_stats``, pooled
+over the newest :data:`POOL_YEARS` years, and one row per year in
+``region_series``. Only the ``fbi`` rows are replaced; the regions and town
+links are the town-stats importer's (``tools/import_town_stats.py``), which
+must have run first.
 
 The FBI reports per agency, not per area, so the mapping is the work here:
 
-* A **city** agency belongs to the Census place of the GeoNames town it is
-  named for ("Powell Police Department" → Powell), found by name + state and
+* A **city** agency belongs to the region of the GeoNames town it is named
+  for ("Powell Police Department" → Powell), found by name + state and
   confirmed by county or distance.
 * A **county**'s figure pools *every* city and county agency in it. A
   sheriff's own counts cover only the unincorporated part, so alone they
@@ -19,7 +21,8 @@ The FBI reports per agency, not per area, so the mapping is the work here:
 
 A region whose pooled agencies serve fewer than :data:`MIN_POPULATION`
 residents gets no row — a handful of offenses in a tiny town is noise — and a
-read then walks up to the county's pooled figure.
+read then walks up to the county's pooled figure. The same floor applies to
+each year of the history.
 
 Usage::
 
@@ -45,11 +48,16 @@ from common.geo import haversine_m
 from tools.import_town_stats import Town, norm_name, read_towns
 
 SOURCE_FBI = 'fbi'
+#: Region-id prefixes a town can start at with figures of its own.
+TOWN_LEVEL: tuple[str, ...] = ('place:', 'cousub:')
 #: The fetch tool's offense slug → the region metric it becomes.
 OFFENSE_METRICS: dict[str, str] = {
     'violent-crime': 'violent_crime',
     'property-crime': 'property_crime',
 }
+#: Newest calendar years pooled into the current figure — one year of a small
+#: town's counts is mostly noise.
+POOL_YEARS = 3
 #: Mean residents served, across the pooled years, below which a region gets
 #: no crime row of its own.
 MIN_POPULATION = 2500.0
@@ -111,11 +119,15 @@ class Build:
     """One import's rows and report.
 
     Attributes:
-        stats: ``(region_id, metric, source, value, period)`` rows.
+        stats: ``(region_id, metric, source, value, period)`` rows — the
+            current figure.
+        series: ``(region_id, metric, source, period, value)`` rows — one
+            per year.
         report: Counters for the run summary.
     """
 
     stats: list[tuple[str, str, str, float, str]] = field(default_factory=list)
+    series: list[tuple[str, str, str, str, float]] = field(default_factory=list)
     report: Counter[str] = field(default_factory=Counter)
 
 
@@ -161,23 +173,39 @@ def county_key(name: str) -> str:
     return _COUNTY_WORD.sub('', norm_name(name))
 
 
-def agency_pools(agency: Mapping[str, Any]) -> dict[str, Pool]:
-    """One agency's pools per metric.
+def agency_years(agency: Mapping[str, Any]) -> dict[str, dict[int, Pool]]:
+    """One agency's yearly pools per metric.
 
     Args:
-        agency: A transfer-file agency record.
+        agency: A transfer-file agency record (offense → year → ``[offenses,
+            population]``).
 
     Returns:
-        Metric → pool, for the offenses the agency has usable data for.
+        Metric → year → one-year pool, for the years with a population.
     """
-    pools: dict[str, Pool] = {}
+    out: dict[str, dict[int, Pool]] = {}
     for offense, metric in OFFENSE_METRICS.items():
-        data = (agency.get('offenses') or {}).get(offense)
-        if data and data.get('person_years', 0) > 0:
-            pools[metric] = Pool(
-                float(data['count']), float(data['person_years']), int(data.get('years') or 1)
-            )
-    return pools
+        years: dict[int, Pool] = {}
+        for year, pair in ((agency.get('offenses') or {}).get(offense) or {}).items():
+            if str(year).isdigit() and len(pair) == 2 and pair[1] > 0:
+                years[int(year)] = Pool(float(pair[0]), float(pair[1]), 1)
+        if years:
+            out[metric] = years
+    return out
+
+
+def pool_recent(years: Mapping[int, Pool], newest: int) -> Pool:
+    """Pool a region's newest :data:`POOL_YEARS` years into its current figure.
+
+    Args:
+        years: Year → that year's pool.
+        newest: The last year of the transfer file.
+
+    Returns:
+        The combined pool, ``years`` = how many of the window's years had data.
+    """
+    window = [years[y] for y in range(newest - POOL_YEARS + 1, newest + 1) if y in years]
+    return Pool(sum(p.count for p in window), sum(p.person_years for p in window), len(window))
 
 
 def match_city_agency(
@@ -237,14 +265,15 @@ def build(
             ``parent_id``, ``metro_id``).
 
     Returns:
-        The ``fbi`` stat rows and the run report.
+        The ``fbi`` stat + series rows and the run report.
     """
     out = Build()
-    period = str(document.get('period') or '')
+    newest = int((document.get('years') or [0, 0])[1])
+    period = f'{newest - POOL_YEARS + 1}-{newest}'
     state_fips = {
         t.state: rid.split(':', 1)[1][:2]
         for t in towns
-        if (rid := town_regions.get(t.source_id, '')).startswith(('place:', 'county:', 'state:'))
+        if (rid := town_regions.get(t.source_id, '')).startswith(TOWN_LEVEL + ('county:', 'state:'))
     }
     counties: dict[tuple[str, str], str] = {
         (rid.split(':', 1)[1][:2], county_key(row['name'])): rid
@@ -259,10 +288,10 @@ def build(
         if fips and town.county:
             town_county[town.source_id] = region_id('county', fips + town.county)
 
-    pooled: dict[tuple[str, str], Pool] = defaultdict(Pool)
+    pooled: dict[tuple[str, str], dict[int, Pool]] = defaultdict(dict)
     for agency in document.get('agencies') or ():
-        pools = agency_pools(agency)
-        if not pools:
+        yearly = agency_years(agency)
+        if not yearly:
             continue
         out.report[f'agencies {agency.get("type")}'] += 1
         fips = state_fips.get(agency.get('state') or '')
@@ -285,26 +314,40 @@ def build(
         if agency.get('type') == 'City':
             policed = match_city_agency(agency, towns_by_name, town_county, county_ids)
             start = town_regions.get(policed.source_id, '') if policed else ''
-            if start.startswith('place:'):
+            if start.startswith(TOWN_LEVEL):
                 targets.append(start)
-                out.report['city agencies matched to a place'] += 1
+                out.report['city agencies matched to a town'] += 1
         for target in targets:
-            for metric, pool in pools.items():
-                pooled[(target, metric)] = pooled[(target, metric)].plus(pool)
+            for metric, years in yearly.items():
+                slot = pooled[(target, metric)]
+                for year, pool in years.items():
+                    slot[year] = slot[year].plus(pool) if year in slot else pool
 
-    for (rid, metric), pool in sorted(pooled.items()):
+    for (rid, metric), years in sorted(pooled.items()):
         kind = regions[rid]['kind'] if rid in regions else ''
         if not kind:
             continue
-        if pool.population < MIN_POPULATION:
+        for year, pool in sorted(years.items()):
+            if pool.population >= MIN_POPULATION:
+                out.series.append((rid, metric, SOURCE_FBI, str(year), pool.rate))
+        recent = pool_recent(years, newest)
+        if recent.population < MIN_POPULATION:
             out.report[f'{kind} under the population floor'] += 1
             continue
-        out.stats.append((rid, metric, SOURCE_FBI, pool.rate, period))
+        out.stats.append((rid, metric, SOURCE_FBI, recent.rate, period))
         out.report[f'{kind} rows'] += 1
-    for offense, rate in (document.get('us') or {}).items():
+    for offense, national in (document.get('us') or {}).items():
         us_metric = OFFENSE_METRICS.get(offense)
-        if us_metric and US_REGION_ID in regions and rate:
-            out.stats.append((US_REGION_ID, us_metric, SOURCE_FBI, float(rate), period))
+        if not us_metric or US_REGION_ID not in regions:
+            continue
+        rates = {int(y): float(v) for y, v in national.items() if str(y).isdigit() and v}
+        for year, rate in sorted(rates.items()):
+            out.series.append((US_REGION_ID, us_metric, SOURCE_FBI, str(year), rate))
+        window = [rates[y] for y in range(newest - POOL_YEARS + 1, newest + 1) if y in rates]
+        if window:
+            out.stats.append(
+                (US_REGION_ID, us_metric, SOURCE_FBI, sum(window) / len(window), period)
+            )
     return out
 
 
@@ -330,7 +373,7 @@ def check_sanity_floor(conn: sqlite3.Connection, incoming: int) -> None:
 
 
 def write(conn: sqlite3.Connection, built: Build, force: bool = False) -> None:
-    """Replace the ``fbi`` rows of ``region_stats`` in one sidecar transaction.
+    """Replace the ``fbi`` rows of ``region_stats`` + ``region_series`` in one transaction.
 
     Args:
         conn: An open, initialised connection with the sidecar attached.
@@ -349,6 +392,12 @@ def write(conn: sqlite3.Connection, built: Build, force: bool = False) -> None:
             'INSERT OR REPLACE INTO places_db.region_stats '
             '(region_id, metric, source, value, period, synced_at) VALUES (?, ?, ?, ?, ?, ?)',
             [(*row, synced_at) for row in built.stats],
+        )
+        conn.execute('DELETE FROM places_db.region_series WHERE source = ?', (SOURCE_FBI,))
+        conn.executemany(
+            'INSERT OR REPLACE INTO places_db.region_series '
+            '(region_id, metric, source, period, value) VALUES (?, ?, ?, ?, ?)',
+            built.series,
         )
 
 
@@ -376,15 +425,15 @@ def print_report(built: Build, coverage: Counter[str], n_agencies: int) -> None:
     """
     report = built.report
     cities = report['agencies City']
-    matched = report['city agencies matched to a place']
+    matched = report['city agencies matched to a town']
     print(
         f'{n_agencies:,} agencies in the file · {cities:,} city + '
         f'{report["agencies County"]:,} county with usable data',
         flush=True,
     )
     if cities:
-        print(f'City agencies matched to a place: {matched:,} ({100 * matched / cities:.1f}%)')
-    for kind in ('place', 'county', 'metro', 'state'):
+        print(f'City agencies matched to a town: {matched:,} ({100 * matched / cities:.1f}%)')
+    for kind in ('place', 'cousub', 'county', 'metro', 'state'):
         print(
             f'  {kind:6} {report[f"{kind} rows"]:6,} rows · '
             f'{report[f"{kind} under the population floor"]:,} under the floor',
@@ -429,8 +478,8 @@ def run(args: argparse.Namespace) -> int:
         return 1
     document = json.loads(path.read_text())
     agencies = document.get('agencies') or []
-    if not agencies or not document.get('us'):
-        print(f'{path}: no agencies or no national rates — not writing.', file=sys.stderr)
+    if not agencies or not document.get('us') or not document.get('years'):
+        print(f'{path}: no agencies, national rates or year span — not writing.', file=sys.stderr)
         return 1
     conn = get_connection()
     init_db(conn)
@@ -454,7 +503,11 @@ def run(args: argparse.Namespace) -> int:
         return 1
     import api.db
 
-    print(f'Loaded {len(built.stats):,} crime rows into {api.db.places_db_path()}', flush=True)
+    print(
+        f'Loaded {len(built.stats):,} current + {len(built.series):,} yearly crime rows '
+        f'into {api.db.places_db_path()}',
+        flush=True,
+    )
     return 0
 
 

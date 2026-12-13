@@ -1,18 +1,24 @@
 """Pull agency-level crime counts from the FBI Crime Data Explorer API.
 
-Builds the compact transfer file (``fbi-crime.json``) the town-stats importer
-turns into ``violent_crime`` / ``property_crime`` region stats. The FBI
-publishes per *law-enforcement agency*, not per area, so this tool only
-collects: one row per city or county agency with its pooled offense counts,
-the population it serves, and where it is — mapping agencies onto regions is
-the importer's job.
+Builds the compact transfer file (``fbi-crime.json``) the crime importer
+turns into ``violent_crime`` / ``property_crime`` region stats and their
+yearly history. The FBI publishes per *law-enforcement agency*, not per
+area, so this tool only collects: one row per city or county agency with its
+offense count and served population for every complete year since
+:data:`START_YEAR`, and where it is — mapping agencies onto regions is the
+importer's job.
 
 The API (``https://api.usa.gov/crime/fbi/cde/``, an api.data.gov key) has no
 bulk endpoint: one call lists a state's agencies, then one call per agency
-per offense returns its monthly counts — about 36k small calls for the
-country. Progress is appended to ``progress.jsonl`` in the cache directory as
-each call lands, so an interrupted or rate-limited run resumes where it
-stopped; a finished run only recompiles the output.
+per offense returns its monthly counts for a date range — about 30k calls for
+the country, whatever the range. Each landed call is appended to
+``calls.jsonl`` in the cache directory with the years it covered, so:
+
+* an interrupted or rate-limited run resumes where it stopped;
+* a later run asks each agency only for the years it has not fetched (plus
+  the newest fetched year again — late reports revise it), which keeps a
+  yearly refresh to small responses;
+* a run with nothing new to ask only recompiles the output.
 
 The key resolves from ``--api-key``, ``$DATA_GOV_API_KEY``, or a
 ``DATA_GOV_API_KEY=...`` line in ``/etc/default/gps-datagov`` (the Pi's
@@ -52,9 +58,8 @@ OFFENSES: tuple[str, ...] = ('violent-crime', 'property-crime')
 #: county sheriff onto its county. State police, campus, tribal and federal
 #: agencies overlap those and are left out.
 AGENCY_TYPES: frozenset[str] = frozenset({'City', 'County'})
-#: Calendar years pooled per agency — a single year of a small town's counts
-#: is mostly noise.
-POOL_YEARS = 3
+#: First calendar year pulled — how far back the region tier's history goes.
+START_YEAR = 2000
 STATES: tuple[str, ...] = (
     'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'DC', 'FL', 'GA', 'HI', 'ID', 'IL', 'IN',
     'IA', 'KS', 'KY', 'LA', 'ME', 'MD', 'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH',
@@ -123,19 +128,22 @@ def resolve_api_key(cli_key: str | None, env_file: Path = DEFAULT_ENV_FILE) -> s
     )
 
 
-def pool_years(end_year: int | None = None, today: datetime | None = None) -> list[int]:
-    """The calendar years to pool: :data:`POOL_YEARS` ending at ``end_year``.
+def year_span(
+    end_year: int | None = None, start_year: int = START_YEAR, today: datetime | None = None
+) -> list[int]:
+    """The calendar years to hold: ``start_year`` through ``end_year``.
 
     Args:
         end_year: The last year to include; defaults to last calendar year
             (the newest one that can be complete).
+        start_year: The first year to include.
         today: Clock override for tests.
 
     Returns:
         The years, ascending.
     """
     last = end_year if end_year is not None else (today or datetime.now(UTC)).year - 1
-    return list(range(last - POOL_YEARS + 1, last + 1))
+    return list(range(min(start_year, last), last + 1))
 
 
 def parse_agencies(payload: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -185,44 +193,96 @@ def _by_year(series: Mapping[str, Any] | None, years: Sequence[int]) -> dict[int
 def reduce_offense(
     payload: Mapping[str, Any], agency_name: str, years: Sequence[int]
 ) -> dict[str, Any]:
-    """Boil one ``summarized/agency`` response down to pooled totals.
+    """Boil one ``summarized/agency`` response down to per-year totals.
 
-    A year counts only when the agency reported all twelve months and has a
-    population for it; the offense count and the population are then summed
-    over the counted years, so ``count / person_years`` is a pooled annual
-    rate. The national rate rides in every response and is reduced the same
-    way.
+    A year is kept only when the agency reported all twelve months and has a
+    population for it — a partial year would understate the rate. The
+    national rate rides in every response and is reduced the same way.
 
     Args:
         payload: The API response.
         agency_name: The agency's listed name — its key in the response.
-        years: The calendar years to pool.
+        years: The calendar years the call asked for.
 
     Returns:
-        ``{'count', 'person_years', 'years', 'us_rate'}`` — ``us_rate`` is
-        the mean annual national rate per 100k over ``years`` (None when the
-        response lacks it).
+        ``{'years': {year: [offenses, population]}, 'us': {year: rate}}`` with
+        string year keys (it is stored as JSON); ``us`` is the national
+        offenses per 100k for each complete year.
     """
     offenses = payload.get('offenses') or {}
     actuals = _by_year((offenses.get('actuals') or {}).get(f'{agency_name} Offenses'), years)
     population = _by_year(
         ((payload.get('populations') or {}).get('population') or {}).get(agency_name), years
     )
-    count = 0.0
-    person_years = 0.0
-    counted: list[int] = []
-    for year in years:
-        if len(actuals[year]) == 12 and population[year] and population[year][0] > 0:
-            count += sum(actuals[year])
-            person_years += population[year][0]
-            counted.append(year)
     us = _by_year((offenses.get('rates') or {}).get(f'{US_NAME} Offenses'), years)
-    us_years = [sum(us[year]) for year in years if len(us[year]) == 12]
     return {
-        'count': count,
-        'person_years': person_years,
-        'years': counted,
-        'us_rate': sum(us_years) / len(us_years) if us_years else None,
+        'years': {
+            str(year): [sum(actuals[year]), population[year][0]]
+            for year in years
+            if len(actuals[year]) == 12 and population[year] and population[year][0] > 0
+        },
+        'us': {str(year): sum(us[year]) for year in years if len(us[year]) == 12},
+    }
+
+
+def needed_window(record: Mapping[str, Any] | None, years: Sequence[int]) -> tuple[int, int] | None:
+    """The year range still to ask one agency × offense for.
+
+    Args:
+        record: What is on disk for it (``from``/``to`` = the years already
+            asked for), or None.
+        years: The years wanted.
+
+    Returns:
+        ``(first, last)`` to request, or None when the record covers
+        ``years``. A record that starts too late is re-pulled whole; one that
+        ends too early is extended from its last year (asked again on
+        purpose — late reports revise the newest year).
+    """
+    if record is None or record['from'] > years[0]:
+        return years[0], years[-1]
+    if record['to'] >= years[-1]:
+        return None
+    return max(int(record['to']), years[0]), years[-1]
+
+
+def merge_record(
+    old: Mapping[str, Any] | None,
+    reduced: Mapping[str, Any],
+    ori: str,
+    offense: str,
+    window: tuple[int, int],
+) -> dict[str, Any]:
+    """Fold a freshly reduced call into the record on disk.
+
+    Years inside ``window`` are replaced by the new call's (a year the agency
+    has since stopped reporting drops out); years outside it are kept.
+
+    Args:
+        old: The existing record, or None.
+        reduced: :func:`reduce_offense` output for the new call.
+        ori: The agency's ORI.
+        offense: The offense slug.
+        window: The ``(first, last)`` years the new call asked for.
+
+    Returns:
+        The merged record: ``ori``, ``offense``, ``from``, ``to``, ``years``, ``us``.
+    """
+    lo, hi = window
+
+    def keep(series: Mapping[str, Any]) -> dict[str, Any]:
+        """The old entries outside the re-asked window."""
+        return {y: v for y, v in series.items() if not lo <= int(y) <= hi}
+
+    merged_years = {**keep((old or {}).get('years') or {}), **reduced['years']}
+    merged_us = {**keep((old or {}).get('us') or {}), **reduced['us']}
+    return {
+        'ori': ori,
+        'offense': offense,
+        'from': min(lo, int(old['from'])) if old else lo,
+        'to': max(hi, int(old['to'])) if old else hi,
+        'years': dict(sorted(merged_years.items())),
+        'us': dict(sorted(merged_us.items())),
     }
 
 
@@ -231,39 +291,38 @@ def compile_output(
     done: Mapping[tuple[str, str], Mapping[str, Any]],
     years: Sequence[int],
 ) -> dict[str, Any]:
-    """Assemble the transfer document from the agency list and the reduced calls.
+    """Assemble the transfer document from the agency list and the records.
 
     Args:
         agencies: :func:`parse_agencies` records.
-        done: ``(ori, offense)`` → :func:`reduce_offense` result.
-        years: The pooled years.
+        done: ``(ori, offense)`` → record.
+        years: The years wanted; anything else on disk is left out.
 
     Returns:
-        ``{'period', 'generated_at', 'us', 'agencies'}`` — ``us`` is offense →
-        national annual rate per 100k; each agency carries offense →
-        ``{'count', 'person_years', 'years'}`` for the offenses it has a
-        complete year of. Agencies with nothing usable are left out.
+        ``{'years', 'generated_at', 'us', 'agencies'}`` — ``years`` is
+        ``[first, last]``; ``us`` is offense → year → national rate per 100k;
+        each agency carries offense → year → ``[offenses, population]`` for
+        its complete years. Agencies with no complete year are left out.
     """
-    us: dict[str, float] = {}
+    wanted = {str(year) for year in years}
+    us: dict[str, dict[str, float]] = {}
     rows: list[dict[str, Any]] = []
     for agency in agencies:
-        offenses: dict[str, dict[str, float]] = {}
+        offenses: dict[str, dict[str, list[float]]] = {}
         for offense in OFFENSES:
-            reduced = done.get((agency['ori'], offense))
-            if reduced is None:
+            record = done.get((agency['ori'], offense))
+            if record is None:
                 continue
-            if reduced.get('us_rate') is not None:
-                us.setdefault(offense, reduced['us_rate'])
-            if reduced['person_years'] > 0:
-                offenses[offense] = {
-                    'count': reduced['count'],
-                    'person_years': reduced['person_years'],
-                    'years': len(reduced['years']),
-                }
+            national = {y: v for y, v in (record.get('us') or {}).items() if y in wanted}
+            if len(national) > len(us.get(offense, {})):
+                us[offense] = national
+            complete = {y: v for y, v in (record.get('years') or {}).items() if y in wanted}
+            if complete:
+                offenses[offense] = complete
         if offenses:
             rows.append({**agency, 'offenses': offenses})
     return {
-        'period': f'{years[0]}-{years[-1]}',
+        'years': [years[0], years[-1]],
         'generated_at': datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%S.000Z'),
         'us': us,
         'agencies': rows,
@@ -312,18 +371,19 @@ class Client:
         raise requests.HTTPError(f'{path}: retries exhausted')
 
 
-def load_progress(path: Path, years: Sequence[int]) -> dict[tuple[str, str], dict[str, Any]]:
-    """Read the reduced calls already on disk for this year span.
+def load_progress(path: Path) -> dict[tuple[str, str], dict[str, Any]]:
+    """Read the records already on disk.
+
+    Each landed call appends its merged record, so the last line for an
+    agency × offense is the current one.
 
     Args:
-        path: The ``progress.jsonl`` file (missing = nothing done).
-        years: The pooled years; lines from another span are ignored.
+        path: The ``calls.jsonl`` file (missing = nothing done).
 
     Returns:
-        ``(ori, offense)`` → reduced result.
+        ``(ori, offense)`` → record.
     """
     done: dict[tuple[str, str], dict[str, Any]] = {}
-    span = f'{years[0]}-{years[-1]}'
     try:
         lines = path.read_text().splitlines()
     except OSError:
@@ -331,10 +391,9 @@ def load_progress(path: Path, years: Sequence[int]) -> dict[tuple[str, str], dic
     for line in lines:
         try:
             record = json.loads(line)
-        except ValueError:
+            done[(record['ori'], record['offense'])] = record
+        except (ValueError, KeyError, TypeError):
             continue  # a torn last line from a killed run
-        if record.get('span') == span:
-            done[(record['ori'], record['offense'])] = record['reduced']
     return done
 
 
@@ -368,7 +427,7 @@ def fetch_offenses(
     years: Sequence[int],
     progress_path: Path,
 ) -> dict[tuple[str, str], dict[str, Any]]:
-    """Pull every missing agency × offense call, appending each to the progress file.
+    """Pull every agency × offense's missing years, appending each to the progress file.
 
     Ctrl+C cancels the queued calls, reports what landed and exits 130 —
     everything already appended is kept for the next run.
@@ -376,29 +435,37 @@ def fetch_offenses(
     Args:
         client: The API client.
         agencies: The agencies to cover.
-        years: The pooled years.
-        progress_path: The append-only ``progress.jsonl``.
+        years: The years wanted.
+        progress_path: The append-only ``calls.jsonl``.
 
     Returns:
-        ``(ori, offense)`` → reduced result, old and new.
+        ``(ori, offense)`` → record, old and new.
     """
-    done = load_progress(progress_path, years)
+    done = load_progress(progress_path)
     todo = [
-        (agency, offense)
+        (agency, offense, window)
         for agency in agencies
         for offense in OFFENSES
-        if (agency['ori'], offense) not in done
+        if (window := needed_window(done.get((agency['ori'], offense)), years)) is not None
     ]
-    print(f'{len(done):,} calls already on disk, {len(todo):,} to make', flush=True)
+    covered = len(agencies) * len(OFFENSES) - len(todo)
+    print(
+        f'{covered:,} agency × offense records up to date, {len(todo):,} calls to make', flush=True
+    )
     if not todo:
         return done
-    span = f'{years[0]}-{years[-1]}'
-    window = {'from': f'01-{years[0]}', 'to': f'12-{years[-1]}'}
 
-    def pull(agency: Mapping[str, Any], offense: str) -> dict[str, Any]:
-        """One agency × offense call, reduced."""
-        payload = client.get(f'summarized/agency/{agency["ori"]}/{offense}', window)
-        return reduce_offense(payload, agency['name'], years)
+    def pull(agency: Mapping[str, Any], offense: str, window: tuple[int, int]) -> dict[str, Any]:
+        """One agency × offense call for one year window, merged into its record."""
+        asked = list(range(window[0], window[1] + 1))
+        payload = client.get(
+            f'summarized/agency/{agency["ori"]}/{offense}',
+            {'from': f'01-{window[0]}', 'to': f'12-{window[1]}'},
+        )
+        reduced = reduce_offense(payload, agency['name'], asked)
+        return merge_record(
+            done.get((agency['ori'], offense)), reduced, agency['ori'], offense, window
+        )
 
     failed = 0
     started = time.monotonic()
@@ -408,19 +475,19 @@ def fetch_offenses(
         ThreadPoolExecutor(max_workers=WORKERS) as pool,
     ):
         futures: dict[Future[dict[str, Any]], tuple[str, str]] = {
-            pool.submit(pull, agency, offense): (agency['ori'], offense) for agency, offense in todo
+            pool.submit(pull, agency, offense, window): (agency['ori'], offense)
+            for agency, offense, window in todo
         }
         try:
             for n, future in enumerate(as_completed(futures), start=1):
                 ori, offense = futures[future]
                 try:
-                    reduced = future.result()
+                    record = future.result()
                 except requests.RequestException as exc:
                     failed += 1
                     print(f'  {ori} {offense}: {exc}', flush=True)
                     continue
-                done[(ori, offense)] = reduced
-                record = {'span': span, 'ori': ori, 'offense': offense, 'reduced': reduced}
+                done[(ori, offense)] = record
                 log.write(json.dumps(record) + '\n')
                 if n % 500 == 0:
                     rate = n / (time.monotonic() - started)
@@ -432,7 +499,8 @@ def fetch_offenses(
             for pending in futures:
                 pending.cancel()
             print(
-                f'\nInterrupted. {len(done):,} calls on disk ({failed} failed); re-run to resume.',
+                f'\nInterrupted. {len(done):,} records on disk ({failed} failed); '
+                're-run to resume.',
                 file=sys.stderr,
             )
             pool.shutdown(wait=False, cancel_futures=True)
@@ -443,7 +511,7 @@ def fetch_offenses(
 
 
 def run(args: argparse.Namespace) -> int:
-    """List agencies, pull the missing calls, and write the transfer file.
+    """List agencies, pull the missing years, and write the transfer file.
 
     Args:
         args: Parsed arguments.
@@ -454,22 +522,27 @@ def run(args: argparse.Namespace) -> int:
     """
     client = Client(resolve_api_key(args.api_key))
     cache = Path(args.cache_dir)
-    years = pool_years(args.end_year)
+    years = year_span(args.end_year, args.start_year)
     states = [s.upper() for s in args.states] if args.states else list(STATES)
-    print(f'Pooling {years[0]}-{years[-1]} for {len(states)} states', flush=True)
+    print(f'Holding {years[0]}-{years[-1]} for {len(states)} states', flush=True)
     agencies = fetch_agencies(client, states, cache)
     print(f'{len(agencies):,} city + county agencies', flush=True)
-    done = fetch_offenses(client, agencies, years, cache / 'progress.jsonl')
+    done = fetch_offenses(client, agencies, years, cache / 'calls.jsonl')
     output = compile_output(agencies, done, years)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     part = out.with_name(out.name + '.part')
-    part.write_text(json.dumps(output))
+    part.write_text(json.dumps(output, separators=(',', ':')))
     part.replace(out)
-    missing = sum((a['ori'], o) not in done for a in agencies for o in OFFENSES)
+    missing = sum(
+        needed_window(done.get((a['ori'], o)), years) is not None
+        for a in agencies
+        for o in OFFENSES
+    )
+    newest = {o: round(series[max(series)], 1) for o, series in output['us'].items() if series}
     print(
-        f'Wrote {out}: {len(output["agencies"]):,} agencies with usable data, '
-        f'national rates { ({k: round(v, 1) for k, v in output["us"].items()}) }',
+        f'Wrote {out}: {len(output["agencies"]):,} agencies with a complete year, '
+        f'newest national rates {newest}',
         flush=True,
     )
     return 1 if missing else 0
@@ -487,7 +560,10 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=(__doc__ or '').split('\n', 1)[0])
     parser.add_argument('--out', required=True, help='Transfer file to write (fbi-crime.json)')
     parser.add_argument('--states', nargs='*', help='USPS codes to pull (default: all)')
-    parser.add_argument('--end-year', type=int, help='Last pooled year (default: last year)')
+    parser.add_argument('--end-year', type=int, help='Last year held (default: last year)')
+    parser.add_argument(
+        '--start-year', type=int, default=START_YEAR, help=f'First year held (default {START_YEAR})'
+    )
     parser.add_argument('--cache-dir', default=str(DEFAULT_CACHE_DIR), help='Resume cache')
     parser.add_argument('--api-key', help=f'api.data.gov key (else ${KEY_NAME} or the env file)')
     return parser.parse_args(argv)
