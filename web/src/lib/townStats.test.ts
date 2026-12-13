@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PlaceStatsResponse } from './api'
-import { fmtDollars, statCells } from './townStats'
+import { fmtDollars, fmtRatio, statCells } from './townStats'
 
 function response(over: Partial<PlaceStatsResponse> = {}): PlaceStatsResponse {
   return {
@@ -65,5 +65,63 @@ describe('statCells', () => {
   it('is empty for no response or a late answer for another town', () => {
     expect(statCells(null, 7)).toEqual([])
     expect(statCells(response(), 8)).toEqual([])
+  })
+})
+
+describe('fmtRatio', () => {
+  it('keeps one decimal under 10 and none above', () => {
+    expect(fmtRatio(0.42)).toBe('0.4×')
+    expect(fmtRatio(1.8)).toBe('1.8×')
+    expect(fmtRatio(9.96)).toBe('10×')
+    expect(fmtRatio(12.4)).toBe('12×')
+    expect(fmtRatio(-1)).toBe('0.0×')
+  })
+})
+
+describe('crime cells', () => {
+  const us = {
+    region_id: 'us',
+    kind: 'us',
+    name: 'United States',
+    stats: {
+      violent_crime: { value: 360, source: 'fbi', period: '2023-2025' },
+      property_crime: { value: 1750, source: 'fbi', period: '2023-2025' },
+    },
+  }
+  const crime = {
+    violent_crime: {
+      value: 320,
+      source: 'fbi',
+      period: '2023-2025',
+      region_id: 'place:5613900',
+      kind: 'place',
+      name: 'Cheyenne',
+    },
+    property_crime: {
+      value: 3150,
+      source: 'fbi',
+      period: '2023-2025',
+      region_id: 'county:56021',
+      kind: 'county',
+      name: 'Laramie County',
+    },
+  }
+
+  it('show a multiple of the national rate on the second line', () => {
+    const cells = statCells(response({ stats: crime, layers: [us] }), 7)
+    expect(cells.map((c) => [c.label, c.text, c.line, c.wide])).toEqual([
+      ['VIOL', '0.9×', 2, false],
+      ['PROP', '~1.8×', 2, true],
+    ])
+    expect(cells[0].title).toBe('Cheyenne · FBI 2023-2025 · 320 per 100k a year vs 360 US')
+  })
+
+  it('are skipped without a national rate to compare against', () => {
+    expect(statCells(response({ stats: crime, layers: [] }), 7)).toEqual([])
+  })
+
+  it('leave the money cells on the first line', () => {
+    const all = response({ stats: { ...response().stats, ...crime }, layers: [us] })
+    expect(statCells(all, 7).map((c) => c.line)).toEqual([1, 1, 2, 2])
   })
 })

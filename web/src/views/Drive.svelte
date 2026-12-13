@@ -29,7 +29,7 @@
     mpsToMph,
   } from '../lib/geo'
   import { fmtMiles, fmtPopulation, type Here, placeLabel } from '../lib/compass'
-  import { statCells } from '../lib/townStats'
+  import { type StatCell, statCells } from '../lib/townStats'
   import { cardinal, type Crumb, extendCrumbs } from '../lib/live'
   import { elevationRecords } from '../lib/records'
   import type { MapView as MapViewType } from '../lib/map'
@@ -391,6 +391,12 @@
     bind:size={miniSize}
   />
 
+  {#snippet statCell(c: StatCell)}
+    <span class="stat" class:stat--wide={c.wide} title={c.title}
+      ><span class="stat-k">{c.label}</span> {c.text}</span
+    >
+  {/snippet}
+
   {#snippet hereReadout(town: Here)}
     <span class="k">{town.inside ? 'IN' : `NEAR · ${fmtMiles(town.place.distance_m)}`}</span>
     <span class="v">{placeLabel(town.place)}</span>
@@ -400,12 +406,17 @@
           >{fmtPopulation(town.place.population)}</span
         >
       {/if}
-      {#each hereCells as c (c.metric)}
-        <span class="stat" class:stat--wide={c.wide} title={c.title}
-          ><span class="stat-k">{c.label}</span> {c.text}</span
-        >
+      {#each hereCells.filter((c) => c.line === 1) as c (c.metric)}
+        {@render statCell(c)}
       {/each}
     </span>
+    {#if hereCells.some((c) => c.line === 2)}
+      <span class="here-stats here-stats--crime">
+        {#each hereCells.filter((c) => c.line === 2) as c (c.metric)}
+          {@render statCell(c)}
+        {/each}
+      </span>
+    {/if}
   {/snippet}
 
   <div class="drive-hud" bind:clientHeight={hudHeight}>

@@ -163,6 +163,16 @@
   min-width: 0;
 }
 
+/* On its own line the readout wraps: the crime cells drop to a second row. */
+.drive-hud-here--row {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.drive-hud-here--row .here-stats--crime {
+  flex-basis: 100%;
+}
+
 @container drive-hud (min-width: 520px) {
   .drive-hud-here--cell {
     display: flex;
