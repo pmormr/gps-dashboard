@@ -131,8 +131,28 @@ rung never fires — the town's county has ACS income for all but 24 towns
    (readout legibility, the own-line layout on a phone). This file stays
    until items 8–9 land.
 8. [ ] **Crime indicator** — added 2026-12-10 (user); display settled (T6).
-   Source not yet spiked (see Open). Small-town noise: pool three years,
-   county value below a population floor.
+   - [x] **Key** (2026-12-13): the user's api.data.gov key is in the laptop
+     keychain and on the Pi at `/etc/default/gps-datagov` (`DATA_GOV_API_KEY`,
+     `root:pmorgan 640`, the `gps-attractions` shape). Hook-skipped, like
+     every secret file.
+   - [x] **Fetch tool** (2026-12-13): `tools/fetch_fbi_crime.py` — lists
+     city + county agencies per state, pulls `violent-crime` +
+     `property-crime` per agency, pools the last three *complete* calendar
+     years (a year counts only with all twelve months reported and a
+     population), resumes from `progress.jsonl`, writes `fbi-crime.json`
+     (per agency: count + person-years per offense; national rates ride in
+     every response). **Rate limit measured:** the `x-ratelimit-limit: 10`
+     header is a ~10 calls/second burst bucket, not the 1,000/hour first
+     assumed — the pull paces at 5/s, ~35k calls ≈ 2 h, not a day and a
+     half. Wyoming check: 54 of 65 agencies usable; Cheyenne violent 0.89×,
+     property 1.8× national.
+   - [ ] **Importer step** — agency → region, rates into `region_stats`
+     (`violent_crime` / `property_crime`, source `fbi`). Open calls: county
+     figure = every city + county agency in the county pooled (a sheriff's
+     own numbers cover only the unincorporated part); a small-agency floor
+     below which a town reads its county's pooled figure.
+   - [ ] **Updater chunk** (`crime`, Pi-run with the Pi's key) + API + the
+     HUD cells (a second stats line — the first is full on a tablet).
 9. [ ] **Layer card** — agreed 2026-12-10, detail not yet walked: tapping
    the readout lists every layer of the town's chain (town / county / metro
    / state / US) with each stat.
@@ -153,13 +173,8 @@ key) covers it without the stale crosswalk:
   the T6 baseline needs no second source. National population coverage
   read 94–97% for 2022–2024.
 - **Cost:** one call per agency per offense, ~18k agencies → ~36k calls.
-  `DEMO_KEY` (tens of calls a day) only proves the shape; a registered key
-  is needed, and at the standard api.data.gov limit (1,000/hour — from
-  memory, unverified for this API) a full pull is about a day and a half.
-  Annual data, so a slow resumable job is acceptable.
-- **Open (item 8):** where the pull runs — on the Pi (a key in a root-600
-  env file + a long job) or on the laptop, shipping a compact per-agency
-  file. Bulk table downloads from the CDE site were not found scriptable.
+  The 1,000/hour limit first assumed was wrong — see item 8 (≈2 h at 5/s).
+  Bulk table downloads from the CDE site were not found scriptable.
 
 ## Flagged (not scoped)
 
