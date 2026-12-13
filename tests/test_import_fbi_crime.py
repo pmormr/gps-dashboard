@@ -96,13 +96,21 @@ TOWN_REGIONS = {'1': 'place:5613900', '2': 'place:5648175'}
 
 
 def test_agency_town_names() -> None:
-    assert agency_town_names('Powell Police Department') == ['Powell']
-    assert agency_town_names('Ambler Borough Police Department, Montgomery County') == [
+    assert agency_town_names('Powell Police Department') == ['Powell', 'Powell City']
+    assert agency_town_names('Ambler Borough Police Department, Montgomery County')[:2] == [
         'Ambler Borough',
         'Ambler',
     ]
-    assert agency_town_names('New York City Police Department') == ['New York City', 'New York']
-    assert agency_town_names('Nashville Metropolitan Police Department') == ['Nashville']
+    assert agency_town_names('New York City Police Department')[:2] == [
+        'New York City',
+        'New York',
+    ]
+    assert agency_town_names('Nashville Metropolitan Police Department')[0] == 'Nashville'
+    assert agency_town_names('Metropolitan Nashville Police Department')[0] == 'Nashville'
+    assert agency_town_names('Pittsburgh Bureau of Police')[0] == 'Pittsburgh'
+    assert 'Charlotte' in agency_town_names('Charlotte-Mecklenburg Police Department')
+    assert 'West Valley City' in agency_town_names('West Valley Police Department')
+    assert 'Edison' in agency_town_names('Edison Township Police Department')
     assert agency_town_names("Park County Sheriff's Office") == []
 
 

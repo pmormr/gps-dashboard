@@ -156,9 +156,21 @@ rung never fires — the town's county has ACS income for all but 24 towns
      Replaces only the `fbi` rows; the town-stats importer now leaves them.
      Wyoming check: 33/33 city agencies matched; Cheyenne 0.9× violent /
      1.8× property at place level, Afton → Lincoln County pooled, Lusk →
-     state. **National validation pending** — the laptop pull (29,590
-     calls, ~100 min at 5/s) was running when this was written; check the
-     city-agency match rate and whether 2,500 is the right floor.
+     state. **National validation (2026-12-13, laptop pull: 29,590 calls
+     in ~100 min, 3.7 MB transfer file):** 12,802 of 14,795 agencies have a
+     complete year; 88.0% of city agencies map to a place (the rest are
+     almost all township / town-government departments — the county-
+     subdivision gap flagged below); 19.9k rows. Towns with a place-level
+     figure: 92% at 100k+, 64% at 10k–100k, 27% at 1k–10k, ~0 under 1k —
+     the rest read their county's pooled figure. Place multiples: violent
+     median 0.53×, p95 2.2×, max 7.1× (Highland Park MI, Oakland, Memphis);
+     property median 0.71×, p95 2.2×, max 11× — the top of the property
+     list is small-resident retail towns (West Milwaukee, Tukwila,
+     Emeryville, Lone Tree), the rate-per-resident distortion. The 2,500
+     floor holds: without it Colma CA read 31× and Oriskany NY 44×.
+     **Trap:** the transfer file's per-offense `years` drives the floor's
+     mean population; a file compiled before that field existed makes the
+     floor three times too lenient.
    - [x] **Updater chunk** (2026-12-13): `crime` (`pi_run`, deps
      `townstats`, 400 d stale, ~100 MB gzip'd API walk); progress lives in
      `staging/crime/cache`, so a cancelled run resumes. Reads the Pi's key

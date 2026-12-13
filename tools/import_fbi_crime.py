@@ -61,10 +61,12 @@ SANITY_MIN_ROWS = 100
 
 _AGENCY_TAIL = re.compile(
     r'\s+(?:Metropolitan |Metro |Consolidated |Regional )?'
-    r'(?:Police|Public Safety|Department of Public Safety|Marshal|Town Marshal|Constable).*$',
+    r'(?:Police|Bureau of Police|Division of Police|Department of Police|Public Safety'
+    r'|Department of Public Safety|Marshal|Town Marshal|Constable).*$',
     re.IGNORECASE,
 )
-_MUNICIPAL_WORD = re.compile(r'\s+(?:City|Town|Village|Borough|Boro)$', re.IGNORECASE)
+_AGENCY_HEAD = re.compile(r'^(?:Metropolitan|Metro)\s+', re.IGNORECASE)
+_MUNICIPAL_WORD = re.compile(r'\s+(?:City|Town|Village|Borough|Boro|Township|Twp)$', re.IGNORECASE)
 _COUNTY_WORD = re.compile(
     r'\s+(?:county|parish|borough|census area|municipality|city and borough|municipio)$'
 )
@@ -124,23 +126,27 @@ class SanityFloorError(RuntimeError):
 def agency_town_names(agency_name: str) -> list[str]:
     """The town names a city agency's name could stand for, likeliest first.
 
-    ``'Powell Police Department'`` → ``['Powell']``;
-    ``'Ambler Borough Police Department, Montgomery County'`` →
-    ``['Ambler Borough', 'Ambler']``.
+    ``'Powell Police Department'`` → ``['Powell', 'Powell City']``;
+    ``'Ambler Borough Police Department, Montgomery County'`` leads with
+    ``'Ambler Borough'`` then ``'Ambler'``; ``'Charlotte-Mecklenburg Police
+    Department'`` also offers ``'Charlotte'``. The looser forms are safe
+    because a match still has to be confirmed by county or distance.
 
     Args:
         agency_name: The FBI's agency name.
 
     Returns:
-        Candidate names; empty when the name has no recognisable
-        police-agency tail.
+        Candidate names without duplicates; empty when the name has no
+        recognisable police-agency tail.
     """
     base, n = _AGENCY_TAIL.subn('', agency_name.strip())
-    base = base.strip(' ,')
+    base = _AGENCY_HEAD.sub('', base.strip(' ,')).strip()
     if not n or not base:
         return []
     short = _MUNICIPAL_WORD.sub('', base).strip()
-    return [base, short] if short and short != base else [base]
+    lead = re.split(r'[-/]', short, maxsplit=1)[0].strip()
+    names = [base, short, lead, f'{short} City']
+    return list(dict.fromkeys(name for name in names if name))
 
 
 def county_key(name: str) -> str:
