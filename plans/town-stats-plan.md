@@ -194,6 +194,19 @@ key) covers it without the stale crosswalk:
 
 ## Flagged (not scoped)
 
+- **More from the same api.data.gov key** (survey 2026-12-13, each probed
+  and answering): energy-lab alt-fuel stations incl. propane with nozzle
+  types (`developer.nlr.gov` — a places-tier source / map layer), PVWatts
+  expected solar by month for a location, residential electricity price by
+  location, NPS alerts, GSA per-diem lodging by month (a seasonal
+  cost-of-visiting figure), College Scorecard enrolment (a college-town
+  flag), FEC donations by ZIP, NASA space weather + near-earth objects.
+- **FBI extras** (probed 2026-12-13): one call returns monthly counts +
+  population back to 1985 (same call count, ~12× the bytes); per-offense
+  slugs work on the summarized endpoint (homicide, robbery, burglary,
+  larceny, motor-vehicle-theft…); data runs to last month. Theft-from-
+  vehicle and police staffing paths not found yet.
+
 - **Townships are not Census places.** Most of the unmatched larger towns
   are New England / Mid-Atlantic / Michigan towns and townships (Edison NJ,
   Hamden CT, Amherst NY, Canton MI) — real municipalities that the Census
