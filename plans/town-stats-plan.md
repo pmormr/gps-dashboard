@@ -146,13 +146,29 @@ rung never fires — the town's county has ACS income for all but 24 towns
      assumed — the pull paces at 5/s, ~35k calls ≈ 2 h, not a day and a
      half. Wyoming check: 54 of 65 agencies usable; Cheyenne violent 0.89×,
      property 1.8× national.
-   - [ ] **Importer step** — agency → region, rates into `region_stats`
-     (`violent_crime` / `property_crime`, source `fbi`). Open calls: county
-     figure = every city + county agency in the county pooled (a sheriff's
-     own numbers cover only the unincorporated part); a small-agency floor
-     below which a town reads its county's pooled figure.
-   - [ ] **Updater chunk** (`crime`, Pi-run with the Pi's key) + API + the
-     HUD cells (a second stats line — the first is full on a tablet).
+   - [x] **Importer step** (2026-12-13, decisions approved): `tools/
+     import_fbi_crime.py` → `violent_crime` / `property_crime` rows (source
+     `fbi`, offenses per 100k a year). City agency → the place of the town it
+     is named for (name + state, confirmed by county, else by distance);
+     county = every city + county agency in it pooled; metro + state pool
+     their counties; `us` = the FBI's national rate. Regions serving under
+     2,500 residents (`MIN_POPULATION`) get no row and read their parent's.
+     Replaces only the `fbi` rows; the town-stats importer now leaves them.
+     Wyoming check: 33/33 city agencies matched; Cheyenne 0.9× violent /
+     1.8× property at place level, Afton → Lincoln County pooled, Lusk →
+     state. **National validation pending** — the laptop pull (29,590
+     calls, ~100 min at 5/s) was running when this was written; check the
+     city-agency match rate and whether 2,500 is the right floor.
+   - [x] **Updater chunk** (2026-12-13): `crime` (`pi_run`, deps
+     `townstats`, 400 d stale, ~100 MB gzip'd API walk); progress lives in
+     `staging/crime/cache`, so a cancelled run resumes. Reads the Pi's key
+     from `/etc/default/gps-datagov`.
+   - [x] **API + HUD** (2026-12-13): the two metrics joined
+     `REGION_METRIC_SOURCES`; the HUD shows `VIOL 0.9×  PROP 1.8×` on a
+     second stats line (value ÷ the `us` layer's), `~` + dim for a
+     wider-region figure. Headless check at Cheyenne, tablet + phone widths.
+   - [ ] **Deploy**: push, then run the `crime` chunk on the Pi (after
+     `townstats`; needs WAN for ~100 min).
 9. [ ] **Layer card** — agreed 2026-12-10, detail not yet walked: tapping
    the readout lists every layer of the town's chain (town / county / metro
    / state / US) with each stat.
