@@ -128,6 +128,17 @@ CHUNKS: tuple[Chunk, ...] = (
         deps=('geonames',),
     ),
     Chunk(
+        id='crime',
+        label='Crime rates (FBI)',
+        section='places',
+        action='pi_run',
+        cadence='~yearly',
+        transfer='~100 MB API walk (~100 min, resumable)',
+        stale_days=400,
+        probe=probes.crime_stats,
+        deps=('townstats',),
+    ),
+    Chunk(
         id='wiki',
         label='Wikipedia cache',
         section='places',

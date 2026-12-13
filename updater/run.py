@@ -13,8 +13,8 @@ on startup (exit :data:`updater.runs.BUSY_EXIT` when held), captures its
 output to a per-run log file, marks SIGTERM/Ctrl+C as ``cancelled``, and
 closes its row with the outcome. Flask only ever reads.
 
-Phase 2 jobs (plans/data-update-plan.md): nps/ridb/gnis/geonames/townstats/satcat fetch + import
-directly; osm/wiki/phone import a *staged* file from the staging dir (the
+Phase 2 jobs (plans/data-update-plan.md): nps/ridb/gnis/geonames/townstats/crime/satcat
+fetch + import directly; osm/wiki/phone import a *staged* file from the staging dir (the
 Phase 3 on-Pi OSM/wiki builds don't exist yet). The GNIS-after-OSM invariant
 stays warning-driven here — auto-chaining lands with the Phase 3 OSM chain.
 """
@@ -106,6 +106,29 @@ def _job_townstats(force: bool) -> None:
         raise RuntimeError(f'import_town_stats exited {code}')
 
 
+def _job_crime(force: bool) -> None:
+    """Walk the FBI Crime Data Explorer API (resumable) and import the crime rates.
+
+    The pull keeps its progress in the staging dir, so a cancelled or failed
+    run picks up where it stopped. A run with failed calls still imports
+    nothing — a thin file must not replace a full one.
+    """
+    from tools import fetch_fbi_crime, import_fbi_crime
+
+    stage = staging_dir() / 'crime'
+    out = stage / 'fbi-crime.json'
+    code = fetch_fbi_crime.run(
+        fetch_fbi_crime.parse_args(['--out', str(out), '--cache-dir', str(stage / 'cache')])
+    )
+    if code != 0:
+        raise RuntimeError(f'fetch_fbi_crime exited {code} — re-run to resume the pull')
+    code = import_fbi_crime.run(
+        import_fbi_crime.parse_args(['--fbi-crime', str(out)] + (['--force'] if force else []))
+    )
+    if code != 0:
+        raise RuntimeError(f'import_fbi_crime exited {code}')
+
+
 def _job_satcat(force: bool) -> None:
     """Force-refresh the CelesTrak SATCAT cache."""
     del force  # nothing destructive to floor-check
@@ -144,6 +167,7 @@ JOBS: dict[str, Callable[[bool], None]] = {
     'gnis': _job_gnis,
     'geonames': _job_geonames,
     'townstats': _job_townstats,
+    'crime': _job_crime,
     'satcat': _job_satcat,
     'osm': _job_osm,
     'wiki': _job_wiki,

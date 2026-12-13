@@ -84,6 +84,20 @@ def test_town_stats_probe(conn: sqlite3.Connection) -> None:
     assert probes.town_stats(conn) == probes.Freshness(_OLD, {'towns': 1, 'stats': 2})
 
 
+def test_crime_probe_and_town_stats_probe_keep_to_their_own_rows(
+    conn: sqlite3.Connection,
+) -> None:
+    assert probes.crime_stats(conn) == probes.Freshness(None, {'rows': 0})
+    conn.executemany(
+        'INSERT INTO region_stats (region_id, metric, source, value, period, synced_at) '
+        "VALUES ('us', ?, ?, 1, 'p', ?)",
+        [('violent_crime', 'fbi', _OLDER), ('income', 'acs', _OLD)],
+    )
+    conn.commit()
+    assert probes.crime_stats(conn) == probes.Freshness(_OLDER, {'rows': 1})
+    assert probes.town_stats(conn) == probes.Freshness(_OLD, {'towns': 0, 'stats': 1})
+
+
 def test_town_stats_warns_when_older_than_geonames(
     conn: sqlite3.Connection, hermetic_files: None
 ) -> None:

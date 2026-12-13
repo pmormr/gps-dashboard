@@ -82,11 +82,12 @@ def places_slice(conn: sqlite3.Connection, source: str) -> Freshness:
 
 
 def town_stats(conn: sqlite3.Connection) -> Freshness:
-    """Freshness of the area-statistics region tier.
+    """Freshness of the area-statistics region tier (income + home value).
 
-    The import is one full-replace stamping a uniform ``synced_at`` on every
-    ``region_stats`` row, so a single-row read answers "when"; the linked-town
-    and stat counts are the sanity-floor context.
+    The import is one full-replace stamping a uniform ``synced_at`` on its
+    ``region_stats`` rows (the ``acs`` + ``zillow`` sources — the crime rows
+    are another chunk's), so a single-row read answers "when"; the
+    linked-town and stat counts are the sanity-floor context.
 
     Args:
         conn: An open connection with the places sidecar attached.
@@ -94,10 +95,27 @@ def town_stats(conn: sqlite3.Connection) -> Freshness:
     Returns:
         The tier's freshness, with ``towns`` and ``stats`` counts in ``detail``.
     """
-    synced = conn.execute('SELECT synced_at FROM region_stats LIMIT 1').fetchone()
+    own = "source IN ('acs', 'zillow')"
+    synced = conn.execute(f'SELECT synced_at FROM region_stats WHERE {own} LIMIT 1').fetchone()
     towns = conn.execute('SELECT count(*) FROM town_regions').fetchone()[0]
-    stats = conn.execute('SELECT count(*) FROM region_stats').fetchone()[0]
+    stats = conn.execute(f'SELECT count(*) FROM region_stats WHERE {own}').fetchone()[0]
     return Freshness(synced[0] if synced else None, {'towns': towns, 'stats': stats})
+
+
+def crime_stats(conn: sqlite3.Connection) -> Freshness:
+    """Freshness of the FBI crime rates in the region tier.
+
+    Args:
+        conn: An open connection with the places sidecar attached.
+
+    Returns:
+        The ``fbi`` rows' ``synced_at``, with their count in ``detail``.
+    """
+    synced = conn.execute(
+        "SELECT synced_at FROM region_stats WHERE source = 'fbi' LIMIT 1"
+    ).fetchone()
+    rows = conn.execute("SELECT count(*) FROM region_stats WHERE source = 'fbi'").fetchone()[0]
+    return Freshness(synced[0] if synced else None, {'rows': rows})
 
 
 def place_wiki(conn: sqlite3.Connection) -> Freshness:
