@@ -64,7 +64,9 @@ STATES: tuple[str, ...] = (
 
 #: The API's burst bucket is ~10 calls a second; stay well under it.
 MIN_INTERVAL_S = 0.2
-WORKERS = 4
+#: Calls take ~2 s each, so the pacer (not the pool) is the limit only with
+#: enough threads in flight.
+WORKERS = 10
 RETRIES = 6
 #: Wait after a 429/5xx when the response names no ``Retry-After``, seconds.
 BACKOFF_S = 30.0
@@ -239,8 +241,8 @@ def compile_output(
     Returns:
         ``{'period', 'generated_at', 'us', 'agencies'}`` — ``us`` is offense →
         national annual rate per 100k; each agency carries offense →
-        ``{'count', 'person_years'}`` for the offenses it has a complete year
-        of. Agencies with nothing usable are left out.
+        ``{'count', 'person_years', 'years'}`` for the offenses it has a
+        complete year of. Agencies with nothing usable are left out.
     """
     us: dict[str, float] = {}
     rows: list[dict[str, Any]] = []
@@ -256,6 +258,7 @@ def compile_output(
                 offenses[offense] = {
                     'count': reduced['count'],
                     'person_years': reduced['person_years'],
+                    'years': len(reduced['years']),
                 }
         if offenses:
             rows.append({**agency, 'offenses': offenses})
@@ -400,7 +403,10 @@ def fetch_offenses(
     failed = 0
     started = time.monotonic()
     progress_path.parent.mkdir(parents=True, exist_ok=True)
-    with progress_path.open('a') as log, ThreadPoolExecutor(max_workers=WORKERS) as pool:
+    with (
+        progress_path.open('a', buffering=1) as log,
+        ThreadPoolExecutor(max_workers=WORKERS) as pool,
+    ):
         futures: dict[Future[dict[str, Any]], tuple[str, str]] = {
             pool.submit(pull, agency, offense): (agency['ori'], offense) for agency, offense in todo
         }
@@ -417,7 +423,6 @@ def fetch_offenses(
                 record = {'span': span, 'ori': ori, 'offense': offense, 'reduced': reduced}
                 log.write(json.dumps(record) + '\n')
                 if n % 500 == 0:
-                    log.flush()
                     rate = n / (time.monotonic() - started)
                     left = (len(todo) - n) / rate / 60
                     print(
@@ -426,7 +431,6 @@ def fetch_offenses(
         except KeyboardInterrupt:
             for pending in futures:
                 pending.cancel()
-            log.flush()
             print(
                 f'\nInterrupted. {len(done):,} calls on disk ({failed} failed); re-run to resume.',
                 file=sys.stderr,

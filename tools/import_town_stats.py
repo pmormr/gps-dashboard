@@ -839,6 +839,9 @@ def check_sanity_floor(conn: sqlite3.Connection, incoming: int) -> None:
 def write(conn: sqlite3.Connection, built: Build, force: bool = False) -> None:
     """Replace the region tier with one build, in a single sidecar transaction.
 
+    Only this importer's own ``region_stats`` sources are replaced — rows
+    from other importers (the FBI crime rates) stay.
+
     Args:
         conn: An open, initialised connection with the sidecar attached.
         built: The rows to write.
@@ -852,7 +855,9 @@ def write(conn: sqlite3.Connection, built: Build, force: bool = False) -> None:
     synced_at = now_canonical()
     with conn:
         conn.execute('DELETE FROM places_db.regions')
-        conn.execute('DELETE FROM places_db.region_stats')
+        conn.execute(
+            'DELETE FROM places_db.region_stats WHERE source IN (?, ?)', (SOURCE_ACS, SOURCE_ZILLOW)
+        )
         conn.execute('DELETE FROM places_db.town_regions')
         conn.executemany(
             'INSERT INTO places_db.regions (region_id, kind, name, parent_id, metro_id) '

@@ -173,4 +173,4 @@ def test_compile_output_keeps_agencies_with_usable_data() -> None:
     assert out['us'] == {'violent-crime': 360.0, 'property-crime': 1750.0}
     (row,) = out['agencies']
     assert row['ori'] == 'A'
-    assert row['offenses'] == {'violent-crime': {'count': 6, 'person_years': 3000}}
+    assert row['offenses'] == {'violent-crime': {'count': 6, 'person_years': 3000, 'years': 3}}
