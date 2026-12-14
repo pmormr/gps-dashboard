@@ -191,7 +191,10 @@ def test_off_years_flags_a_year_far_off_its_neighbours() -> None:
 
 
 def test_off_years_compares_a_stranded_year_with_all_the_others() -> None:
-    totals = {'2001': [33, 18_000], **_totals(250, range(2010, 2016), 18_000)}
+    totals: dict[str, list[float]] = {
+        '2001': [33, 18_000],
+        **_totals(250, range(2010, 2016), 18_000),
+    }
     assert off_years(totals, {}) == {'2001'}
 
 
