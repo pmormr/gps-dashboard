@@ -21,6 +21,7 @@ from tools.import_fbi_crime import (
     SanityFloorError,
     agency_town_names,
     agency_years,
+    believable_years,
     build,
     match_city_agency,
     pool_recent,
@@ -206,6 +207,35 @@ def test_build_writes_one_series_row_per_year() -> None:
     # The current figure pools only the newest years that have data (2024 + 2025).
     stats = {(rid, metric): value for rid, metric, _, value, _ in built.stats}
     assert stats[('place:5613900', 'violent_crime')] == pytest.approx(420 / 130000 * 1e5)
+
+
+def test_build_drops_a_county_year_its_main_department_missed() -> None:
+    steady = {str(y): [650.0, 65000.0] for y in range(2019, 2026)}
+    city = {y: pair for y, pair in steady.items() if y != '2022'}
+    sheriff = {str(y): [4.0, 30000.0] for y in range(2019, 2026)}
+    built = build(
+        _document(
+            [
+                _agency('Cheyenne Police Department', violent=city),
+                _agency("Laramie County Sheriff's Office", kind='County', violent=sheriff),
+            ]
+        ),
+        TOWNS,
+        TOWN_REGIONS,
+        REGIONS,
+    )
+    county = {period for rid, _, _, period, _ in built.series if rid == 'county:56021'}
+    # 2022 would be the sheriff alone: a third of the county's usual residents.
+    assert county == {'2019', '2020', '2021', '2023', '2024', '2025'}
+
+
+def test_believable_years_drops_a_same_sized_stand_in_and_keeps_small_counts() -> None:
+    years = {year: Pool(650.0, 65000.0, 1) for year in range(2019, 2026)}
+    years[2022] = Pool(8.0, 60000.0, 1)
+    assert believable_years(years).keys() == set(range(2019, 2026)) - {2022}
+    quiet = {2024: Pool(5.0, 3000.0, 1), 2025: Pool(0.0, 3000.0, 1)}
+    assert believable_years(quiet).keys() == {2024, 2025}
+    assert believable_years({}) == {}
 
 
 def test_build_leaves_small_regions_to_their_parents() -> None:

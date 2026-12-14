@@ -8,8 +8,8 @@ offense count and served population for every complete year since
 :data:`START_YEAR`, and where it is — mapping agencies onto regions is the
 importer's job. "Complete" is judged here, because the API reports a month
 nobody filed as a zero: the cache keeps the monthly counts and
-:func:`reporting_gaps` leaves the years that read as missing reports out of
-the transfer file.
+:func:`agency_totals` leaves the years that read as missing reports out of the
+transfer file.
 
 The API (``https://api.usa.gov/crime/fbi/cde/``, an api.data.gov key) has no
 bulk endpoint: one call lists a state's agencies, then one call per agency
@@ -71,14 +71,22 @@ STATES: tuple[str, ...] = (
     'VT', 'VA', 'WA', 'WV', 'WI', 'WY',
 )  # fmt: skip
 
-#: A year is a reporting gap when one of its months falls under this fraction
-#: of its median month — judged only once the median month reaches
+#: A month under this fraction of the year's typical month reads as
+#: unreported — judged only once the typical month reaches
 #: :data:`GAP_MONTH_MEDIAN`, below which a zero month is ordinary.
 GAP_MONTH_FRACTION = 0.1
 GAP_MONTH_MEDIAN = 10.0
-#: ... or when its rate is this many times under or over the median of the
-#: years within :data:`GAP_NEIGHBOUR_YEARS` of it — judged only when those
-#: neighbours' median count reaches :data:`GAP_MIN_TYPICAL`.
+#: Zero months alone prove nothing — a department that files quarterly has
+#: eight of them and a sound total — so a year with unreported-looking months
+#: is dropped only when its rate is also under this fraction of the median of
+#: the years within :data:`GAP_NEIGHBOUR_YEARS` of it ...
+PARTIAL_YEAR_FRACTION = 0.75
+#: ... or, with no such years to compare, when more months than this look
+#: unreported.
+MAX_UNFILED_MONTHS = 2
+#: A year is dropped when its rate is this many times under or over the
+#: median of the years within :data:`GAP_NEIGHBOUR_YEARS` of it — judged only
+#: when it or those neighbours' median count reaches :data:`GAP_MIN_TYPICAL`.
 GAP_RATIO = 4.0
 GAP_NEIGHBOUR_YEARS = 3
 GAP_MIN_TYPICAL = 40.0
@@ -188,7 +196,7 @@ def reduce_offense(
     A year is kept only when the agency has a count for all twelve months and
     a population — and it is kept month by month, because the API has no "did
     not report" marker: an unreported month reads as a zero, which only the
-    monthly shape can tell from a quiet one (:func:`reporting_gaps`). The
+    monthly shape can tell from a quiet one (:func:`unreported_months`). The
     national rate rides in every response and is reduced to a yearly figure.
 
     Args:
@@ -217,45 +225,135 @@ def reduce_offense(
     }
 
 
-def reporting_gaps(years: Mapping[str, Sequence[Any]], us: Mapping[str, float]) -> set[str]:
-    """The years of one agency × offense that read as missing reports, not as crime.
+def unreported_months(months: Sequence[float]) -> set[int]:
+    """The months of one year that look as if nothing was filed, by position.
 
-    The API fills an unreported month with a zero and has no flag for it, so a
-    department that skipped a year (many did in 2021, the switch to NIBRS)
-    shows a crime-free year. Three shapes give a gap away: a month far below
-    the rest of its own year, a year far off the years around it (which also
-    catches a mis-keyed count), and a year at next to nothing of the national
-    rate. Small counts prove nothing either way and are left alone.
+    The API fills an unreported month with a zero (or the trickle that did
+    get filed) and has no flag for it; what gives it away is sitting far
+    below the rest of its own year. The year's typical month is the median of
+    its busier half, so a year filed only until August still has one.
+
+    Args:
+        months: The year's twelve monthly offense counts.
+
+    Returns:
+        Indexes into ``months``; empty when the counts are too small to tell
+        a gap from a quiet month.
+    """
+    busier_half = sorted(months)[len(months) // 2 :]
+    typical = statistics.median(busier_half)
+    if typical < GAP_MONTH_MEDIAN:
+        return set()
+    return {i for i, count in enumerate(months) if count < typical * GAP_MONTH_FRACTION}
+
+
+def _nearby_rate(totals: Mapping[int, Sequence[float]], year: int) -> tuple[float, float] | None:
+    """The median count and rate of the years around ``year``.
+
+    Falls back to every other year on file when fewer than two sit within
+    :data:`GAP_NEIGHBOUR_YEARS`; None when even that is under two.
+    """
+    others = {other: pair for other, pair in totals.items() if other != year and pair[1] > 0}
+    near = [pair for other, pair in others.items() if abs(other - year) <= GAP_NEIGHBOUR_YEARS]
+    if len(near) < 2:
+        near = list(others.values())
+    if len(near) < 2:
+        return None
+    return statistics.median(c for c, _ in near), statistics.median(c / p for c, p in near)
+
+
+def partial_years(years: Mapping[str, Sequence[Any]]) -> set[str]:
+    """The years of one agency × offense that were only partly filed.
+
+    Unreported-looking months are a symptom, not proof: New York filed
+    quarterly for a decade, eight zero months a year around four sound
+    totals. So the year's total decides — a year with such months is partial
+    when it also falls short of the years around it.
 
     Args:
         years: Year → ``[monthly offenses, population]`` (a record's ``years``).
-        us: Year → the national offenses per 100k (a record's ``us``).
 
     Returns:
         The years to leave out.
     """
-    gaps: set[str] = set()
+    raw = {int(y): (float(sum(months)), pop) for y, (months, pop) in years.items()}
+    partial: set[str] = set()
     for year, (months, population) in years.items():
-        typical_month = statistics.median(months)
-        expected = population * us.get(year, 0.0) / 100_000
-        if (
-            typical_month >= GAP_MONTH_MEDIAN and min(months) < typical_month * GAP_MONTH_FRACTION
-        ) or (expected >= GAP_MIN_EXPECTED and sum(months) < expected * GAP_NATIONAL_FRACTION):
-            gaps.add(year)
-    whole = {int(y): (sum(m), pop) for y, (m, pop) in years.items() if y not in gaps and pop > 0}
-    for this, (count, population) in whole.items():
-        near = [
-            whole[other]
-            for other in whole
-            if other != this and abs(other - this) <= GAP_NEIGHBOUR_YEARS
-        ]
-        if len(near) < 2 or statistics.median(c for c, _ in near) < GAP_MIN_TYPICAL:
+        unfiled = len(unreported_months(months))
+        if not unfiled or population <= 0:
             continue
-        typical_rate = statistics.median(c / p for c, p in near)
+        nearby = _nearby_rate(raw, int(year))
+        if nearby is None:
+            short = unfiled > MAX_UNFILED_MONTHS
+        else:
+            short = sum(months) / population < nearby[1] * PARTIAL_YEAR_FRACTION
+        if short:
+            partial.add(year)
+    return partial
+
+
+def off_years(totals: Mapping[str, Sequence[float]], us: Mapping[str, float]) -> set[str]:
+    """The years of one agency × offense whose total cannot be believed.
+
+    Two shapes: a year far off the years around it (a department that filed
+    a trickle all year, or a mis-keyed count), and a year at next to nothing
+    of the national rate where nothing else is on file to compare with. Small
+    counts prove nothing either way and are left alone.
+
+    Args:
+        totals: Year → ``[offenses, population]``.
+        us: Year → the national offenses per 100k.
+
+    Returns:
+        The years to leave out.
+    """
+    off: set[str] = set()
+    for year, (count, population) in totals.items():
+        expected = population * us.get(year, 0.0) / 100_000
+        if expected >= GAP_MIN_EXPECTED and count < expected * GAP_NATIONAL_FRACTION:
+            off.add(year)
+    whole = {int(y): pair for y, pair in totals.items() if y not in off and pair[1] > 0}
+    for this, (count, population) in whole.items():
+        nearby = _nearby_rate(whole, this)
+        if nearby is None:
+            continue
+        typical_count, typical_rate = nearby
+        if max(count, typical_count) < GAP_MIN_TYPICAL or typical_rate <= 0:
+            continue
         rate = count / population
         if rate * GAP_RATIO < typical_rate or rate > typical_rate * GAP_RATIO:
-            gaps.add(str(this))
-    return gaps
+            off.add(str(this))
+    return off
+
+
+def agency_totals(
+    records: Mapping[str, Mapping[str, Any]],
+) -> dict[str, dict[str, list[float]]]:
+    """One agency's believable yearly totals per offense.
+
+    A year that is partial (:func:`partial_years`) or off (:func:`off_years`)
+    for either offense is dropped for both — a department that did not file
+    its thefts did not file its assaults, and the thefts are the count large
+    enough to show it.
+
+    Args:
+        records: Offense → its ``calls.jsonl`` record.
+
+    Returns:
+        Offense → year → ``[offenses, population]``.
+    """
+    totals: dict[str, dict[str, list[float]]] = {}
+    dropped: set[str] = set()
+    for offense, record in records.items():
+        years = record.get('years') or {}
+        partial = partial_years(years)
+        whole = {y: [sum(months), pop] for y, (months, pop) in years.items() if y not in partial}
+        totals[offense] = whole
+        dropped |= partial | off_years(whole, record.get('us') or {})
+    return {
+        offense: {year: pair for year, pair in whole.items() if year not in dropped}
+        for offense, whole in totals.items()
+    }
 
 
 def needed_window(record: Mapping[str, Any] | None, years: Sequence[int]) -> tuple[int, int] | None:
@@ -337,34 +435,27 @@ def compile_output(
         ``{'years', 'generated_at', 'us', 'agencies'}`` — ``years`` is
         ``[first, last]``; ``us`` is offense → year → national rate per 100k;
         each agency carries offense → year → ``[offenses, population]`` for
-        its complete years. A year that is a :func:`reporting_gaps` gap for
-        either offense is dropped for both (a department that did not report
-        its thefts did not report its assaults), and agencies left with no
-        year are left out.
+        its :func:`agency_totals` years. Agencies left with no year are left
+        out.
     """
     wanted = {str(year) for year in years}
     us: dict[str, dict[str, float]] = {}
     rows: list[dict[str, Any]] = []
     for agency in agencies:
-        records = {offense: done.get((agency['ori'], offense)) for offense in OFFENSES}
-        gaps: set[str] = set()
-        for record in records.values():
-            if record is not None:
-                gaps |= reporting_gaps(record.get('years') or {}, record.get('us') or {})
-        offenses: dict[str, dict[str, list[float]]] = {}
+        records = {
+            offense: record
+            for offense in OFFENSES
+            if (record := done.get((agency['ori'], offense))) is not None
+        }
         for offense, record in records.items():
-            if record is None:
-                continue
             national = {y: v for y, v in (record.get('us') or {}).items() if y in wanted}
             if len(national) > len(us.get(offense, {})):
                 us[offense] = national
-            complete = {
-                y: [sum(months), population]
-                for y, (months, population) in (record.get('years') or {}).items()
-                if y in wanted and y not in gaps
-            }
-            if complete:
-                offenses[offense] = complete
+        offenses = {
+            offense: complete
+            for offense, totals in agency_totals(records).items()
+            if (complete := {y: pair for y, pair in totals.items() if y in wanted})
+        }
         if offenses:
             rows.append({**agency, 'offenses': offenses})
     return {

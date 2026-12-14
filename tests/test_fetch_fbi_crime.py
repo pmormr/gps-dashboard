@@ -18,13 +18,16 @@ from common.datagov import KEY_NAME, find_api_key, resolve_api_key
 from tools.fetch_fbi_crime import (
     RECORD_VERSION,
     START_YEAR,
+    agency_totals,
     compile_output,
     load_progress,
     merge_record,
     needed_window,
+    off_years,
     parse_agencies,
+    partial_years,
     reduce_offense,
-    reporting_gaps,
+    unreported_months,
     year_span,
 )
 
@@ -160,39 +163,96 @@ def _steady(count: int, years: range, population: int = 50_000) -> dict[str, lis
     return {str(year): [[count] * 12, population] for year in years}
 
 
-def test_reporting_gaps_flags_a_year_with_unreported_months() -> None:
-    years = _steady(40, range(2018, 2024))
-    years['2021'] = [[40, 38, 41, 0, 0, 0, 0, 0, 0, 0, 0, 0][::-1], 50_000]
-    years['2022'] = [[40] * 11 + [2], 50_000]
-    assert reporting_gaps(years, {}) == {'2021', '2022'}
+def _totals(count: float, years: range, population: int = 50_000) -> dict[str, list[float]]:
+    """Yearly ``[offenses, population]`` with the same ``count`` every year."""
+    return {str(year): [count, population] for year in years}
 
 
-def test_reporting_gaps_flags_a_year_far_off_its_neighbours() -> None:
-    years = _steady(40, range(2015, 2026))
-    years['2019'] = [[0] * 12, 50_000]  # skipped the year: every month a zero
-    years['2021'] = [[1, 0, 2, 1, 0, 1, 1, 0, 2, 1, 0, 1], 50_000]  # a trickle
-    years['2023'] = [[400] * 12, 50_000]  # a mis-keyed count
-    assert reporting_gaps(years, {}) == {'2019', '2021', '2023'}
+def test_unreported_months_are_the_ones_far_below_their_year() -> None:
+    assert unreported_months([40] * 11 + [2]) == {11}
+    assert unreported_months([40, 38, 0, 41] + [40] * 8) == {2}
+    # Filed until April only: the busier half still sets the scale.
+    assert unreported_months([40, 38, 41, 39] + [0] * 8) == set(range(4, 12))
+    # A skipped year has no scale of its own; off_years has to catch it.
+    assert unreported_months([0] * 12) == set()
 
 
-def test_reporting_gaps_flags_a_crime_free_year_with_nothing_to_compare() -> None:
+def test_unreported_months_leaves_small_counts_alone() -> None:
+    assert unreported_months([0, 1, 0, 2, 0, 0, 3, 1, 0, 0, 1, 0]) == set()
+    assert unreported_months([6, 0, 5, 7, 9, 4, 8, 6, 0, 7, 5, 6]) == set()
+
+
+def test_off_years_flags_a_year_far_off_its_neighbours() -> None:
+    totals = _totals(480, range(2015, 2026))
+    totals['2019'] = [0, 50_000]  # skipped the year
+    totals['2021'] = [10, 50_000]  # a trickle
+    totals['2023'] = [4800, 50_000]  # a mis-keyed count
+    assert off_years(totals, {}) == {'2019', '2021', '2023'}
+
+
+def test_off_years_compares_a_stranded_year_with_all_the_others() -> None:
+    totals = {'2001': [33, 18_000], **_totals(250, range(2010, 2016), 18_000)}
+    assert off_years(totals, {}) == {'2001'}
+
+
+def test_off_years_judges_a_spike_by_its_own_size() -> None:
+    small = _totals(30, range(2012, 2019), population=1900)
+    small['2015'] = [1519, 1900]
+    assert off_years(small, {}) == {'2015'}
+    # ... but not a step up from years that were themselves next to nothing.
+    stepped = {**_totals(0, range(2012, 2016), 9000), **_totals(60, range(2016, 2020), 9000)}
+    assert off_years(stepped, {}) == set()
+
+
+def test_off_years_flags_a_crime_free_year_with_nothing_to_compare() -> None:
     us = {'2021': 1500.0, '2022': 1500.0}
-    years = {'2021': [[0] * 12, 19_000], '2022': [[0] * 11 + [3], 19_000]}
-    assert reporting_gaps(years, us) == {'2021', '2022'}
+    totals = {'2021': [0, 19_000], '2022': [3, 19_000]}
+    assert off_years(totals, us) == {'2021', '2022'}
     # The same zeros prove nothing where the national rate expects few offenses.
-    assert reporting_gaps({'2021': [[0] * 12, 2000]}, us) == set()
-    assert reporting_gaps(years, {'2021': 150.0, '2022': 150.0}) == set()
+    assert off_years({'2021': [0, 2000]}, us) == set()
+    assert off_years(totals, {'2021': 150.0, '2022': 150.0}) == set()
 
 
-def test_reporting_gaps_leaves_small_counts_and_real_change_alone() -> None:
-    quiet = _steady(1, range(2015, 2026), population=3000)
-    quiet['2020'] = [[0] * 12, 3000]
-    assert reporting_gaps(quiet, {'2020': 300.0}) == set()
+def test_off_years_leaves_small_counts_and_real_change_alone() -> None:
+    quiet = _totals(12, range(2015, 2026), population=3000)
+    quiet['2020'] = [0, 3000]
+    assert off_years(quiet, {'2020': 300.0}) == set()
     # Halving over a few years, and a jurisdiction that tripled, are not gaps.
-    falling = {str(2015 + i): [[round(60 * 0.85**i)] * 12, 50_000] for i in range(10)}
-    assert reporting_gaps(falling, {}) == set()
-    grown = {**_steady(20, range(2015, 2020), 20_000), **_steady(60, range(2020, 2026), 60_000)}
-    assert reporting_gaps(grown, {}) == set()
+    falling = {str(2015 + i): [round(720 * 0.85**i), 50_000] for i in range(10)}
+    assert off_years(falling, {}) == set()
+    grown = {**_totals(240, range(2015, 2020), 20_000), **_totals(720, range(2020, 2026), 60_000)}
+    assert off_years(grown, {}) == set()
+
+
+def test_partial_years_need_a_short_total_as_well_as_empty_months() -> None:
+    years = _steady(50, range(2018, 2026))
+    years['2019'] = [[50] * 7 + [0] * 5, 50_000]  # stopped filing in August
+    years['2021'] = [[0, 0, 150] * 4, 50_000]  # filed quarterly: the total is sound
+    years['2023'] = [[50] * 11 + [0], 50_000]  # one month short: close enough
+    assert partial_years(years) == {'2019'}
+
+
+def test_partial_years_with_nothing_to_compare_go_by_the_months() -> None:
+    assert partial_years({'2024': [[50] * 7 + [0] * 5, 50_000]}) == {'2024'}
+    assert partial_years({'2024': [[50] * 10 + [0, 0], 50_000]}) == set()
+
+
+def test_agency_totals_drops_a_bad_year_for_both_offenses() -> None:
+    violent = _steady(2, range(2018, 2026))
+    theft = _steady(50, range(2018, 2026))
+    theft['2021'] = [[50] * 7 + [0] * 5, 50_000]  # stopped filing in August
+    theft['2023'] = [[0] * 12, 50_000]  # skipped
+    totals = agency_totals(
+        {
+            'violent-crime': {'years': violent, 'us': {}},
+            'property-crime': {'years': theft, 'us': {}},
+        }
+    )
+    kept = ['2018', '2019', '2020', '2022', '2024', '2025']
+    assert list(totals['property-crime']) == kept
+    assert list(totals['violent-crime']) == kept
+    assert totals['property-crime']['2020'] == [600, 50_000]
+    assert totals['violent-crime']['2020'] == [24, 50_000]
 
 
 def test_needed_window_asks_only_for_what_is_missing() -> None:
@@ -273,14 +333,13 @@ def test_compile_output_keeps_agencies_with_a_complete_year() -> None:
     assert row['offenses'] == {'violent-crime': {'2024': [2, 1000], '2025': [4, 1000]}}
 
 
-def test_compile_output_drops_a_gap_year_for_both_offenses() -> None:
+def test_compile_output_carries_the_believable_years_only() -> None:
     agencies = [{'ori': 'A', 'name': 'A PD', 'type': 'City', 'state': 'WY', 'counties': 'X'}]
-    violent = _steady(1, range(2020, 2026))
-    property_ = _steady(50, range(2020, 2026))
-    property_['2021'] = [[0] * 12, 50_000]
+    theft = _steady(50, range(2019, 2026))
+    theft['2021'] = [[0] * 12, 50_000]
     done: dict[tuple[str, str], dict[str, Any]] = {
-        ('A', 'violent-crime'): {'years': violent, 'us': {}},
-        ('A', 'property-crime'): {'years': property_, 'us': {}},
+        ('A', 'violent-crime'): {'years': _steady(1, range(2019, 2026)), 'us': {}},
+        ('A', 'property-crime'): {'years': theft, 'us': {}},
     }
     (row,) = compile_output(agencies, done, list(range(2020, 2026)))['agencies']
     kept = ['2020', '2022', '2023', '2024', '2025']

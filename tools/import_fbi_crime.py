@@ -35,6 +35,7 @@ import argparse
 import json
 import re
 import sqlite3
+import statistics
 import sys
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
@@ -45,6 +46,7 @@ from typing import Any
 from api.db import US_REGION_ID, get_connection, init_db, now_canonical, region_id
 from common.cli import run_cli
 from common.geo import haversine_m
+from tools.fetch_fbi_crime import GAP_NEIGHBOUR_YEARS, off_years
 from tools.import_town_stats import Town, county_key, norm_name, read_towns
 
 SOURCE_FBI = 'fbi'
@@ -64,6 +66,10 @@ MIN_POPULATION = 2500.0
 #: A city agency's coordinates must fall this close to the town it is matched
 #: to when the county cannot confirm the match, km.
 MATCH_MAX_KM = 40.0
+#: A region's year needs this fraction of the residents its neighbouring
+#: years cover — under it, the department that carries the region did not
+#: report.
+COVERAGE_FRACTION = 0.5
 SANITY_FLOOR = 0.5
 SANITY_MIN_ROWS = 100
 
@@ -193,6 +199,39 @@ def pool_recent(years: Mapping[int, Pool], newest: int) -> Pool:
     return Pool(sum(p.count for p in window), sum(p.person_years for p in window), len(window))
 
 
+def believable_years(years: Mapping[int, Pool]) -> dict[int, Pool]:
+    """A region's years without the ones that are a change of cast, not of crime.
+
+    The fetch tool already dropped each agency's bad years, which leaves a
+    second problem for a region that pools several agencies: in a year its
+    main department is missing, the pool is whoever else reported. Such a
+    year covers far fewer residents than the years around it, or — where the
+    stand-ins serve as many — reads far off them. A lasting change (a
+    department that stopped reporting for good) moves the years around it
+    too, and stays.
+
+    Args:
+        years: Year → the region's pool for it.
+
+    Returns:
+        ``years`` without the years under :data:`COVERAGE_FRACTION` of the
+        median residents of the years within
+        :data:`tools.fetch_fbi_crime.GAP_NEIGHBOUR_YEARS`, then without the
+        :func:`tools.fetch_fbi_crime.off_years` of what is left.
+    """
+    covered: dict[int, Pool] = {}
+    for year, pool in years.items():
+        near = [
+            other.person_years
+            for other_year, other in years.items()
+            if other_year != year and abs(other_year - year) <= GAP_NEIGHBOUR_YEARS
+        ]
+        if not near or pool.person_years >= statistics.median(near) * COVERAGE_FRACTION:
+            covered[year] = pool
+    off = off_years({str(y): [pool.count, pool.person_years] for y, pool in covered.items()}, {})
+    return {year: pool for year, pool in covered.items() if str(year) not in off}
+
+
 def match_city_agency(
     agency: Mapping[str, Any],
     towns: Mapping[tuple[str, str], Sequence[Town]],
@@ -312,6 +351,7 @@ def build(
         kind = regions[rid]['kind'] if rid in regions else ''
         if not kind:
             continue
+        years = believable_years(years)
         for year, pool in sorted(years.items()):
             if pool.population >= MIN_POPULATION:
                 out.series.append((rid, metric, SOURCE_FBI, str(year), pool.rate))
