@@ -273,6 +273,34 @@ def match_city_agency(
     return None
 
 
+def wider_regions(start: str, regions: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """The county and metro above a town's starting region.
+
+    The FBI lists a few city agencies with no county ("NOT SPECIFIED" — New
+    York's and Washington's departments among them); the town they were
+    matched to says where they are instead, so their counts still reach the
+    metro (and the county, where the town has one).
+
+    Args:
+        start: The matched town's starting region id ('' when unmatched).
+        regions: Region id → its ``regions`` row.
+
+    Returns:
+        The county region id (if the chain has one) and the metro region id
+        (if any region of the chain names one), in that order.
+    """
+    county: str | None = None
+    metro: str | None = None
+    rid: str | None = start
+    while rid and rid in regions:
+        row = regions[rid]
+        if county is None and row['kind'] == 'county':
+            county = rid
+        metro = metro or row.get('metro_id')
+        rid = row.get('parent_id')
+    return [found for found in (county, metro) if found]
+
+
 def build(
     document: Mapping[str, Any],
     towns: Sequence[Town],
@@ -338,6 +366,8 @@ def build(
         if agency.get('type') == 'City':
             policed = match_city_agency(agency, towns_by_name, town_county, county_ids)
             start = town_regions.get(policed.source_id, '') if policed else ''
+            if not county_ids:
+                targets.extend(wider_regions(start, regions))
             if start.startswith(TOWN_LEVEL):
                 targets.append(start)
                 out.report['city agencies matched to a town'] += 1

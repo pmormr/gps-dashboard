@@ -26,6 +26,7 @@ from tools.import_fbi_crime import (
     match_city_agency,
     pool_recent,
     town_coverage,
+    wider_regions,
     write,
 )
 from tools.import_town_stats import Build as TownBuild
@@ -189,6 +190,33 @@ def test_build_pools_the_county_across_city_and_sheriff() -> None:
     assert stats[('us', 'violent_crime')] == pytest.approx(360.0)
     assert all(source == 'fbi' and period == PERIOD for _, _, source, _, period in built.stats)
     assert built.report['city agencies matched to a town'] == 1
+
+
+def test_build_places_a_countyless_agency_by_its_town() -> None:
+    document = _document([_agency('Cheyenne Police Department', counties='NOT SPECIFIED')])
+    built = build(document, TOWNS, TOWN_REGIONS, REGIONS)
+    stats = {(rid, metric): value for rid, metric, _, value, _ in built.stats}
+    rate = 600 / 195000 * 1e5
+    assert stats[('place:5613900', 'violent_crime')] == pytest.approx(rate)
+    assert stats[('county:56021', 'violent_crime')] == pytest.approx(rate)
+    assert stats[('metro:16940', 'violent_crime')] == pytest.approx(rate)
+    assert built.report['agencies without a county'] == 1
+
+
+def test_wider_regions_reads_the_metro_off_a_town_with_no_county() -> None:
+    regions = {
+        **REGIONS,
+        'place:5699999': {
+            'kind': 'place',
+            'name': 'Five Boroughs',
+            'parent_id': 'state:56',
+            'metro_id': 'metro:16940',
+        },
+    }
+    assert wider_regions('place:5699999', regions) == ['metro:16940']
+    assert wider_regions('place:5613900', regions) == ['county:56021', 'metro:16940']
+    assert wider_regions('place:5648175', regions) == ['county:56027']
+    assert wider_regions('', regions) == []
 
 
 def test_build_writes_one_series_row_per_year() -> None:
