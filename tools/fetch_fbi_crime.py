@@ -33,7 +33,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import threading
 import time
@@ -46,10 +45,9 @@ from typing import Any
 import requests
 
 from common.cli import INTERRUPTED_EXIT, run_cli
+from common.datagov import KEY_NAME, resolve_api_key
 
 API_ROOT = 'https://api.usa.gov/crime/fbi/cde'
-DEFAULT_ENV_FILE = Path('/etc/default/gps-datagov')
-KEY_NAME = 'DATA_GOV_API_KEY'
 DEFAULT_CACHE_DIR = Path.home() / '.cache' / 'gps-dashboard' / 'fbi-cde'
 
 #: The two summary offenses pulled per agency (the API's slugs).
@@ -95,37 +93,6 @@ class _Pacer:
             self._next = slot + self._interval
         if slot > now:
             time.sleep(slot - now)
-
-
-def resolve_api_key(cli_key: str | None, env_file: Path = DEFAULT_ENV_FILE) -> str:
-    """Resolve the api.data.gov key: ``--api-key`` → ``$DATA_GOV_API_KEY`` → the env file.
-
-    Args:
-        cli_key: The ``--api-key`` value, if given.
-        env_file: The secret file to fall back to (a ``DATA_GOV_API_KEY=...`` line).
-
-    Returns:
-        The key.
-
-    Raises:
-        SystemExit: When no key can be found anywhere.
-    """
-    if cli_key:
-        return cli_key
-    env_key = os.environ.get(KEY_NAME)
-    if env_key:
-        return env_key.strip()
-    try:
-        lines = env_file.read_text().splitlines()
-    except OSError:
-        lines = []
-    for line in lines:
-        name, _, value = line.strip().partition('=')
-        if name == KEY_NAME and value:
-            return value.strip('\'"')
-    raise SystemExit(
-        f'No api.data.gov key: pass --api-key, set {KEY_NAME}, or add {KEY_NAME}=... to {env_file}'
-    )
 
 
 def year_span(

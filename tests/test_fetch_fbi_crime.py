@@ -14,8 +14,8 @@ from typing import Any
 
 import pytest
 
+from common.datagov import KEY_NAME, find_api_key, resolve_api_key
 from tools.fetch_fbi_crime import (
-    KEY_NAME,
     START_YEAR,
     compile_output,
     load_progress,
@@ -23,7 +23,6 @@ from tools.fetch_fbi_crime import (
     needed_window,
     parse_agencies,
     reduce_offense,
-    resolve_api_key,
     year_span,
 )
 
@@ -72,6 +71,7 @@ def test_resolve_api_key_missing_everywhere_exits(
     monkeypatch.delenv(KEY_NAME, raising=False)
     with pytest.raises(SystemExit):
         resolve_api_key(None, tmp_path / 'absent')
+    assert find_api_key(None, tmp_path / 'absent') is None
 
 
 def test_year_span_runs_from_the_start_year_to_the_last_complete_year() -> None:
