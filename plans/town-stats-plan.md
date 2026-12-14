@@ -193,10 +193,27 @@ rung never fires — the town's county has ACS income for all but 24 towns
      year to `region_series`; `/stats` returns it as `history` (headline
      region + national). One call returns any range, so history costs bytes
      (≈23 KB a call for 26 years vs 3 KB for three), not calls. **National
-     history pull was running on the laptop when this was written** —
-     re-validate (match rate, floor, township agencies now landing on their
-     `cousub` region) before deploying. No UI for the history yet: it
-     belongs on the layer card (item 9).
+     history pull finished 2026-12-13** (29,590 calls, ~100 min, 15 MB
+     transfer file, 496k yearly rows) and its check found the gap problem
+     below. No UI for the history yet: it belongs on the layer card
+     (item 9).
+   - [ ] **Reporting gaps** (2026-12-13, found by the history check): the
+     API has no "did not report" marker — an unreported month is a zero
+     with the full population still listed, so New York and Modesto read
+     ~0 for 2021 (the NIBRS switch) and Oakwood GA read 144,000 per 100k
+     for 2016 (a mis-keyed count). Year totals cannot tell a department
+     that stopped filing in August from a quiet year, so the cache now
+     keeps the twelve monthly counts (`RECORD_VERSION` 2 — the first
+     history cache was year totals and had to be pulled once more) and
+     `reporting_gaps` drops a year when a month sits under a tenth of the
+     year's median month (median ≥ 10), when its rate is 4× off the median
+     of the years within three of it (those averaging ≥ 40 offenses), or
+     when it is under 1/40 of the national rate where that rate expects
+     ≥ 40 offenses. A gap in either offense drops the year for both.
+     Alabama + Arizona sample: ~2% of agency-years dropped, a third of
+     them 2019–2021. **Open:** the monthly pull is running on the laptop;
+     recompile (the pulling process predates the filter), import to the
+     scratch DB and re-validate nationally before deploying.
 10. [x] **Townships + New England towns** (2026-12-13, user: "fix the
     gap"): a `cousub` region kind — a town that is no Census place is
     matched to the *active* county subdivision of its own county
@@ -262,26 +279,7 @@ key) covers it without the stale crosswalk:
   larceny, motor-vehicle-theft…); data runs to last month. Theft-from-
   vehicle and police staffing paths not found yet.
 
-- **More from the same api.data.gov key** (survey 2026-12-13, each probed
-  and answering): energy-lab alt-fuel stations incl. propane with nozzle
-  types (`developer.nlr.gov` — a places-tier source / map layer), PVWatts
-  expected solar by month for a location, residential electricity price by
-  location, NPS alerts, GSA per-diem lodging by month (a seasonal
-  cost-of-visiting figure), College Scorecard enrolment (a college-town
-  flag), FEC donations by ZIP, NASA space weather + near-earth objects.
-- **FBI extras** (probed 2026-12-13): one call returns monthly counts +
-  population back to 1985 (same call count, ~12× the bytes); per-offense
-  slugs work on the summarized endpoint (homicide, robbery, burglary,
-  larceny, motor-vehicle-theft…); data runs to last month. Theft-from-
-  vehicle and police staffing paths not found yet.
-
-- **Townships are not Census places.** Most of the unmatched larger towns
-  are New England / Mid-Atlantic / Michigan towns and townships (Edison NJ,
-  Hamden CT, Amherst NY, Canton MI) — real municipalities that the Census
-  files as *county subdivisions*, so they show county figures today. A
-  `cousub` region kind (ACS summary level 060 + the Gazetteer cousub file)
-  would give them their own; Zillow already lists many as cities.
-
+- ~~Townships are not Census places~~ — done, item 10.
 - County-level fallback for unmatched towns and GNIS hamlets (the same ACS
   files carry county rows; GeoNames `admin2_code` is the county FIPS).
 - Stats on the compass ring labels, not only the current-town readout.
