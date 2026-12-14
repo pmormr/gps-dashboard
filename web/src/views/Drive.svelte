@@ -29,7 +29,7 @@
     mpsToMph,
   } from '../lib/geo'
   import { fmtMiles, fmtPopulation, type Here, placeLabel } from '../lib/compass'
-  import { type StatCell, statCells } from '../lib/townStats'
+  import { collegeFlag, type StatCell, statCells } from '../lib/townStats'
   import { cardinal, type Crumb, extendCrumbs } from '../lib/live'
   import { elevationRecords } from '../lib/records'
   import type { MapView as MapViewType } from '../lib/map'
@@ -61,6 +61,9 @@
   let hereStats = $state<PlaceStatsResponse | null>(null)
   const hereStatsId = $derived(drive.townStats && here ? here.place.id : null)
   const hereCells = $derived(here ? statCells(hereStats, here.place.id) : [])
+  const hereCollege = $derived(
+    here ? collegeFlag(hereStats, here.place.id, here.place.population) : null,
+  )
   /** The compass mini-map's rendered size — the town ring keeps its labels off it. */
   let miniSize = $state(0)
   const MINI_OFFSET_PX = 12
@@ -399,7 +402,11 @@
 
   {#snippet hereReadout(town: Here)}
     <span class="k">{town.inside ? 'IN' : `NEAR · ${fmtMiles(town.place.distance_m)}`}</span>
-    <span class="v">{placeLabel(town.place)}</span>
+    <span class="v"
+      >{placeLabel(town.place)}{#if hereCollege}<span class="college" title={hereCollege.title}
+          >&nbsp;🎓</span
+        >{/if}</span
+    >
     <span class="here-stats">
       {#if town.place.population != null}
         <span class="pop" data-tier={town.place.tier}

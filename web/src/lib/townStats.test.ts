@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PlaceStatsResponse } from './api'
-import { fmtDollars, fmtRatio, statCells } from './townStats'
+import { collegeFlag, fmtDollars, fmtRatio, statCells } from './townStats'
 
 function response(over: Partial<PlaceStatsResponse> = {}): PlaceStatsResponse {
   return {
@@ -124,6 +124,11 @@ describe('crime cells', () => {
     expect(cells[0].title).toBe('Cheyenne · FBI 2023-2025 · 320 per 100k a year vs 360 US')
   })
 
+  it('are skipped when only the national figure exists', () => {
+    const national = { violent_crime: { ...crime.violent_crime, kind: 'us', name: 'United States' } }
+    expect(statCells(response({ stats: national, layers: [us] }), 7)).toEqual([])
+  })
+
   it('are skipped without a national rate to compare against', () => {
     expect(statCells(response({ stats: crime, layers: [] }), 7)).toEqual([])
   })
@@ -131,5 +136,56 @@ describe('crime cells', () => {
   it('leave the money cells on the first line', () => {
     const all = response({ stats: { ...response().stats, ...crime }, layers: [us] })
     expect(statCells(all, 7).map((c) => c.line)).toEqual([1, 1, 2, 2])
+  })
+})
+
+describe('lodging cell', () => {
+  const lodging = (kind: string, name: string, value: number) => ({
+    value,
+    source: 'gsa',
+    period: 'FY2027',
+    region_id: 'x',
+    kind,
+    name,
+  })
+  const stats = {
+    lodging_m01: lodging('county', 'Pitkin County', 419),
+    lodging_m07: lodging('county', 'Pitkin County', 217),
+  }
+
+  it("shows this month's per diem, unmarked at county level", () => {
+    const january = statCells(response({ stats }), 7, new Date(2027, 0, 15))
+    expect(january.map((c) => [c.label, c.text, c.line, c.wide])).toEqual([
+      ['STAY', '$419', 2, false],
+    ])
+    expect(statCells(response({ stats }), 7, new Date(2027, 6, 4))[0].text).toBe('$217')
+    expect(statCells(response({ stats }), 7, new Date(2027, 3, 1))).toEqual([])
+  })
+
+  it('marks the national standard rate as a wider figure', () => {
+    const standard = { lodging_m01: lodging('us', 'United States', 113) }
+    expect(statCells(response({ stats: standard }), 7, new Date(2027, 0, 15))[0].text).toBe('~$113')
+  })
+})
+
+describe('collegeFlag', () => {
+  const students = (value: number, kind = 'place') =>
+    response({
+      stats: {
+        students: { value, source: 'scorecard', period: 'latest', region_id: 'x', kind, name: 'X' },
+      },
+    })
+
+  it('flags a town whose students are a fifth of its residents', () => {
+    const flag = collegeFlag(students(48104), 7, 106803)
+    expect(flag?.title).toBe('College town · 48,104 students (45% of residents)')
+  })
+
+  it('ignores a small share, a handful of students, or a wider region', () => {
+    expect(collegeFlag(students(48104), 7, 1_600_000)).toBeNull()
+    expect(collegeFlag(students(400), 7, 900)).toBeNull()
+    expect(collegeFlag(students(48104, 'county'), 7, 106803)).toBeNull()
+    expect(collegeFlag(students(48104), 8, 106803)).toBeNull()
+    expect(collegeFlag(students(48104), 7, null)).toBeNull()
   })
 })

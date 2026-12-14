@@ -200,6 +200,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The second stats line holds up to three cells; where they do not fit on one
+   row (the centre cell of a narrow HUD) it wraps instead of clipping. */
+.drive-hud-here .here-stats--crime {
+  flex-wrap: wrap;
+  row-gap: 0;
+  white-space: normal;
+}
+
 .drive-hud-here .stat {
   font-size: 13px;
   font-weight: 700;
