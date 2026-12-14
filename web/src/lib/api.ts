@@ -398,11 +398,21 @@ export interface RegionLayer {
   stats: Record<string, RegionStat>
 }
 
+/** A headline metric's yearly trail: `[period, value]` pairs, oldest first. */
+export interface RegionHistory {
+  region_id: string
+  points: [string, number][]
+  /** The national series over the same years. */
+  us: [string, number][]
+}
+
 /** /api/places/<id>/stats — area statistics for one settlement. */
 export interface PlaceStatsResponse {
   place_id: number
   /** Metric (`income`, `home_value`) → headline; a metric with no data is absent. */
   stats: Record<string, HeadlineStat>
+  /** Metric → yearly series, for the headline metrics that have one (crime). */
+  history: Record<string, RegionHistory>
   /** The chain nearest-first: town, county, metro, state, US. */
   layers: RegionLayer[]
   synced_at: string | null

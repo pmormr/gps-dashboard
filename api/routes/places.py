@@ -759,6 +759,37 @@ def _region_stats(
     return stats, max((row['synced_at'] for row in rows), default=None)
 
 
+def _region_history(
+    conn: sqlite3.Connection, headline: dict[str, dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """The yearly series behind each headline metric that has one.
+
+    Args:
+        conn: An open connection with the sidecar attached.
+        headline: Metric → headline stat (``region_id``, ``source``, …).
+
+    Returns:
+        Metric → ``{'region_id', 'points', 'us'}`` where ``points`` and
+        ``us`` are ``[period, value]`` pairs in period order for the headline
+        region and the nation; metrics without a series are absent.
+    """
+    history: dict[str, dict[str, Any]] = {}
+    for metric, stat in headline.items():
+        rows = conn.execute(
+            'SELECT region_id, period, value FROM places_db.region_series '
+            'WHERE metric = ? AND source = ? AND region_id IN (?, ?) ORDER BY period',
+            (metric, stat['source'], stat['region_id'], 'us'),
+        ).fetchall()
+        points = [[r['period'], r['value']] for r in rows if r['region_id'] == stat['region_id']]
+        if points:
+            history[metric] = {
+                'region_id': stat['region_id'],
+                'points': points,
+                'us': [[r['period'], r['value']] for r in rows if r['region_id'] == 'us'],
+            }
+    return history
+
+
 def town_stats(conn: sqlite3.Connection, source_id: str) -> dict[str, Any]:
     """Area statistics for one GeoNames settlement.
 
@@ -775,8 +806,11 @@ def town_stats(conn: sqlite3.Connection, source_id: str) -> dict[str, Any]:
         source_id: The settlement's GeoNames id.
 
     Returns:
-        ``{'stats', 'layers', 'synced_at'}`` — empty when the settlement has
-        no region link (non-US, or imported before the stats tier).
+        ``{'stats', 'history', 'layers', 'synced_at'}`` — empty when the
+        settlement has no region link (non-US, or imported before the stats
+        tier). ``history`` carries, for each headline metric that has a
+        yearly series (the crime rates), the headline region's points and
+        the national ones.
     """
     link = conn.execute(
         'SELECT region_id FROM places_db.town_regions WHERE source_id = ?', (source_id,)
@@ -811,6 +845,7 @@ def town_stats(conn: sqlite3.Connection, source_id: str) -> dict[str, Any]:
                 break
     return {
         'stats': headline,
+        'history': _region_history(conn, headline),
         'layers': [
             {
                 'region_id': r['region_id'],
@@ -837,7 +872,9 @@ def get_place_stats(place_id: int):
     if row is None:
         return jsonify({'error': 'place not found'}), 404
     if row['source'] != 'geonames':
-        return jsonify({'place_id': place_id, 'stats': {}, 'layers': [], 'synced_at': None})
+        return jsonify(
+            {'place_id': place_id, 'stats': {}, 'history': {}, 'layers': [], 'synced_at': None}
+        )
     return jsonify({'place_id': place_id, **town_stats(conn, row['source_id'])})
 
 

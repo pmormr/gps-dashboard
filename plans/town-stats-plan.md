@@ -179,8 +179,51 @@ rung never fires — the town's county has ACS income for all but 24 towns
      `REGION_METRIC_SOURCES`; the HUD shows `VIOL 0.9×  PROP 1.8×` on a
      second stats line (value ÷ the `us` layer's), `~` + dim for a
      wider-region figure. Headless check at Cheyenne, tablet + phone widths.
-   - [ ] **Deploy**: push, then run the `crime` chunk on the Pi (after
-     `townstats`; needs WAN for ~100 min).
+   - [ ] **Deploy**: push, then on the Pi run `townstats` (townships, per
+     diem, colleges) and then `crime` (needs WAN; the first crime run pulls
+     the full history, ≈30k calls / ~100 min / several hundred MB — or
+     copy the laptop's `~/.cache/gps-dashboard/fbi-cde/calls.jsonl` +
+     `agencies/` into the Pi's `staging/crime/cache/` first and the run
+     makes no calls).
+   - [x] **History since 2000** (2026-12-13, user): the pull keeps every
+     complete year per agency (`calls.jsonl`, one merged record per agency ×
+     offense) and on a later run asks only for years it has not fetched
+     (plus the newest fetched year again); the importer pools the newest
+     three years into the current figure and writes one row per region per
+     year to `region_series`; `/stats` returns it as `history` (headline
+     region + national). One call returns any range, so history costs bytes
+     (≈23 KB a call for 26 years vs 3 KB for three), not calls. **National
+     history pull was running on the laptop when this was written** —
+     re-validate (match rate, floor, township agencies now landing on their
+     `cousub` region) before deploying. No UI for the history yet: it
+     belongs on the layer card (item 9).
+10. [x] **Townships + New England towns** (2026-12-13, user: "fix the
+    gap"): a `cousub` region kind — a town that is no Census place is
+    matched to the *active* county subdivision of its own county
+    (Gazetteer cousub file, `FUNCSTAT` A; ACS summary level 060 rows).
+    ~900 more towns read their own income / home value (Edison NJ $125k /
+    $632k, Amherst NY, Canton MI, Hamden CT); what is left at county level
+    is boroughs of New York, neighbourhoods and GeoNames oddities. Crime's
+    township police departments map to them too.
+11. [x] **Per diem lodging** (2026-12-13, user): GSA CONUS lodging table,
+    one keyed call (345 rate areas, FY turns over in October), twelve
+    `lodging_mNN` metrics per county (296 of 297 areas placed — prose
+    "County" cells fall back to named counties, then to the city at town
+    level; DC is its one county); the standard rate ($113) sits on `us`.
+    HUD: `STAY $125` = this month's rate, `~` only when it is the standard
+    rate. Aspen reads $419 in January, $217 in July.
+12. [x] **College-town flag** (2026-12-13, user): College Scorecard, 62
+    keyed calls (6,196 operating institutions), enrolment pooled onto the
+    town each is in (`students`); a campus-only mailing city (fewer
+    residents than students — Penn State's "University Park") hands its
+    students to the biggest town within 5 km (State College). HUD: a cap
+    beside the name when students ≥ 20% of residents and ≥ 1,000 (590
+    towns of 2k+). **Known limit:** mostly-online schools with a campus
+    count in full — Manchester NH (SNHU), Lynchburg VA (Liberty) and
+    Williamsburg KY flag falsely.
+    Both 11 and 12 ride the `townstats` chunk and need the api.data.gov
+    key (`common/datagov.py`); without one they are skipped and their rows
+    left alone.
 9. [ ] **Layer card** — agreed 2026-12-10, detail not yet walked: tapping
    the readout lists every layer of the town's chain (town / county / metro
    / state / US) with each stat.
@@ -205,6 +248,19 @@ key) covers it without the stale crosswalk:
   Bulk table downloads from the CDE site were not found scriptable.
 
 ## Flagged (not scoped)
+
+- **More from the same api.data.gov key** (survey 2026-12-13, each probed
+  and answering): energy-lab alt-fuel stations incl. propane with nozzle
+  types (`developer.nlr.gov` — a places-tier source / map layer), PVWatts
+  expected solar by month for a location, residential electricity price by
+  location, NPS alerts, GSA per-diem lodging by month (a seasonal
+  cost-of-visiting figure), College Scorecard enrolment (a college-town
+  flag), FEC donations by ZIP, NASA space weather + near-earth objects.
+- **FBI extras** (probed 2026-12-13): one call returns monthly counts +
+  population back to 1985 (same call count, ~12× the bytes); per-offense
+  slugs work on the summarized endpoint (homicide, robbery, burglary,
+  larceny, motor-vehicle-theft…); data runs to last month. Theft-from-
+  vehicle and police staffing paths not found yet.
 
 - **More from the same api.data.gov key** (survey 2026-12-13, each probed
   and answering): energy-lab alt-fuel stations incl. propane with nozzle

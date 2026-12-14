@@ -135,3 +135,36 @@ def test_unlinked_and_non_geonames_places_answer_empty(client):
 
 def test_unknown_place_is_404(client):
     assert client.get('/api/places/999999/stats').status_code == 404
+
+
+def test_history_carries_the_headline_regions_series_and_the_nations(client):
+    ids = _seed()
+    conn = get_connection()
+    conn.executemany(
+        'INSERT INTO places_db.region_stats (region_id, metric, source, value, period, synced_at) '
+        "VALUES (?, 'violent_crime', 'fbi', ?, '2023-2025', 'T')",
+        [('county:08065', 180.0), ('us', 360.0)],
+    )
+    conn.executemany(
+        'INSERT INTO places_db.region_series (region_id, metric, source, period, value) '
+        "VALUES (?, 'violent_crime', 'fbi', ?, ?)",
+        [
+            ('county:08065', '2024', 170.0),
+            ('county:08065', '2000', 210.0),
+            ('us', '2000', 506.0),
+            ('us', '2024', 363.0),
+            ('state:08', '2024', 999.0),
+        ],
+    )
+    conn.commit()
+    conn.close()
+    body = client.get(f'/api/places/{ids["Leadville"]}/stats').get_json()
+    # Leadville has no crime figure of its own: the county's, with the county's trail.
+    assert body['stats']['violent_crime']['kind'] == 'county'
+    assert body['history'] == {
+        'violent_crime': {
+            'region_id': 'county:08065',
+            'points': [['2000', 210.0], ['2024', 170.0]],
+            'us': [['2000', 506.0], ['2024', 363.0]],
+        }
+    }

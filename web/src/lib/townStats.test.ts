@@ -23,6 +23,7 @@ function response(over: Partial<PlaceStatsResponse> = {}): PlaceStatsResponse {
         name: 'Lake County',
       },
     },
+    history: {},
     layers: [],
     synced_at: '2026-12-10T00:00:00.000Z',
     ...over,
