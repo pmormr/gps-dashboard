@@ -942,12 +942,17 @@ US_REGION_ID = 'us'
 #: takes the first source that has a value at a region before moving to the
 #: region's parent (home value: Zillow's current figure, else the lagged,
 #: owner-estimated ACS median); the crime metrics are offenses per 100,000
-#: residents per year, which a reader turns into a multiple of the ``us`` row).
+#: residents per year, which a reader turns into a multiple of the ``us`` row;
+#: ``lodging_mNN`` is the federal lodging per diem for calendar month NN —
+#: set per county, with the standard rate on the ``us`` row; ``students`` is
+#: college enrolment in the town).
 REGION_METRIC_SOURCES: dict[str, tuple[str, ...]] = {
     'income': ('acs',),
     'home_value': ('zillow', 'acs'),
     'violent_crime': ('fbi',),
     'property_crime': ('fbi',),
+    'students': ('scorecard',),
+    **{f'lodging_m{month:02d}': ('gsa',) for month in range(1, 13)},
 }
 #: Longest parent chain a read follows; real chains are at most six deep
 #: (borough → city → metro → state → US), so this only bounds a bad import.

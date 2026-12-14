@@ -14,12 +14,15 @@ in :data:`STAGED_NAMES`.
 
 from __future__ import annotations
 
+import json
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import requests
 
+from common.datagov import find_api_key
 from updater.paths import staging_dir
 
 #: Upstream sources for the Phase 2 direct-download chunks.
@@ -57,6 +60,26 @@ ZILLOW_ZHVI_URL = (
     '{level}_zhvi_uc_sfrcondo_tier_0.33_0.67_sm_sa_month.csv'
 )
 ZILLOW_LEVELS: tuple[str, ...] = ('City', 'County', 'Metro', 'State')
+
+#: Keyed town-stats sources (the api.data.gov key — ``common.datagov``): the
+#: GSA's CONUS lodging per-diem table (one call, every rate area) and the
+#: College Scorecard's operating institutions (paged).
+PERDIEM_URL = 'https://api.gsa.gov/travel/perdiem/v2/rates/conus/lodging/{year}'
+SCORECARD_URL = 'https://api.data.gov/ed/collegescorecard/v1/schools'
+SCORECARD_FIELDS: tuple[str, ...] = (
+    'id',
+    'school.name',
+    'school.city',
+    'school.state',
+    'school.online_only',
+    'location.lat',
+    'location.lon',
+    'latest.student.size',
+    'latest.student.grad_students',
+)
+SCORECARD_PAGE = 100
+#: Page cap — a paging bug must not walk the API forever (~62 pages today).
+SCORECARD_MAX_PAGES = 200
 
 #: Conventional staged filename per staged-import chunk: the producing tool's
 #: default output name (``tools/build_osm_pois.py`` / ``tools/fetch_wikipedia.py``)
@@ -221,8 +244,109 @@ def latest_acs_year(this_year: int | None = None, timeout: float = 30.0) -> int:
     raise RuntimeError(f'No ACS 5-year vintage found from {year - 1} back to {ACS_MIN_YEAR}')
 
 
+def perdiem_fiscal_year(today: datetime | None = None) -> int:
+    """The federal fiscal year in force: it starts in October and is named for the next year.
+
+    Args:
+        today: Clock override for tests.
+
+    Returns:
+        The fiscal year (December 2026 → 2027).
+    """
+    now = today or datetime.now(UTC)
+    return now.year + 1 if now.month >= 10 else now.year
+
+
+def _keyed_json(url: str, key: str, params: Mapping[str, str] | None = None) -> Any:
+    """GET one JSON document from an api.data.gov API, the key in a header.
+
+    Args:
+        url: The endpoint.
+        key: The api.data.gov key.
+        params: Query parameters.
+
+    Returns:
+        The decoded body.
+
+    Raises:
+        requests.HTTPError: On a non-2xx response.
+    """
+    resp = requests.get(url, params=params, headers={'X-Api-Key': key}, timeout=60.0)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _write_json(dest: Path, document: Any) -> Path:
+    """Write a JSON document via a ``.part`` file + atomic rename."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(dest.name + '.part')
+    part.write_text(json.dumps(document))
+    part.replace(dest)
+    return dest
+
+
+def download_perdiem(key: str, dest: Path) -> Path:
+    """Fetch the GSA lodging per-diem table for the fiscal year in force.
+
+    Falls back one year when the new year's table is not published yet.
+
+    Args:
+        key: The api.data.gov key.
+        dest: Where to write ``{'fiscal_year', 'rates'}``.
+
+    Returns:
+        ``dest``.
+
+    Raises:
+        RuntimeError: When neither year returns any rates.
+    """
+    newest = perdiem_fiscal_year()
+    for year in (newest, newest - 1):
+        print(f'Fetching GSA per diem FY{year}', flush=True)
+        rates = _keyed_json(PERDIEM_URL.format(year=year), key)
+        if isinstance(rates, list) and rates:
+            print(f'  {len(rates):,} rate areas', flush=True)
+            return _write_json(dest, {'fiscal_year': year, 'rates': rates})
+    raise RuntimeError(f'GSA per diem: no rates for FY{newest} or FY{newest - 1}')
+
+
+def download_colleges(key: str, dest: Path) -> Path:
+    """Fetch every operating institution from the College Scorecard (paged).
+
+    Args:
+        key: The api.data.gov key.
+        dest: Where to write ``{'schools'}``.
+
+    Returns:
+        ``dest``.
+    """
+    print('Fetching College Scorecard institutions', flush=True)
+    schools: list[dict[str, Any]] = []
+    for page in range(SCORECARD_MAX_PAGES):
+        body = _keyed_json(
+            SCORECARD_URL,
+            key,
+            {
+                'school.operating': '1',
+                'fields': ','.join(SCORECARD_FIELDS),
+                'per_page': str(SCORECARD_PAGE),
+                'page': str(page),
+            },
+        )
+        results = body.get('results') or []
+        schools.extend(results)
+        if len(results) < SCORECARD_PAGE:
+            break
+    print(f'  {len(schools):,} institutions', flush=True)
+    return _write_json(dest, {'schools': schools})
+
+
 def download_townstats() -> dict[str, Path]:
-    """Fetch the town-stats sources (~150 MB: two ACS tables, Census name files, Zillow ZHVI).
+    """Fetch the town-stats sources (~150 MB: ACS tables, Census name files, Zillow ZHVI).
+
+    With an api.data.gov key on the machine (``common.datagov``) it also
+    fetches the GSA per-diem table and the College Scorecard list; without
+    one those two are skipped and the importer leaves their rows alone.
 
     Returns:
         ``tools/import_town_stats.py`` argument name → staged file.
@@ -245,4 +369,10 @@ def download_townstats() -> dict[str, Path]:
         files[f'zillow_{level.lower()}'] = download(
             ZILLOW_ZHVI_URL.format(level=level), stage / f'zhvi_{level.lower()}.csv'
         )
+    key = find_api_key()
+    if key is None:
+        print('No api.data.gov key on this machine — skipping per diem + colleges', flush=True)
+    else:
+        files['perdiem'] = download_perdiem(key, stage / 'perdiem.json')
+        files['colleges'] = download_colleges(key, stage / 'colleges.json')
     return files

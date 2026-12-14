@@ -22,14 +22,13 @@ from tools.import_fbi_crime import (
     agency_town_names,
     agency_years,
     build,
-    county_key,
     match_city_agency,
     pool_recent,
     town_coverage,
     write,
 )
 from tools.import_town_stats import Build as TownBuild
-from tools.import_town_stats import Town
+from tools.import_town_stats import Town, county_key
 from tools.import_town_stats import write as write_town_stats
 
 PERIOD = '2023-2025'

@@ -45,7 +45,7 @@ from typing import Any
 from api.db import US_REGION_ID, get_connection, init_db, now_canonical, region_id
 from common.cli import run_cli
 from common.geo import haversine_m
-from tools.import_town_stats import Town, norm_name, read_towns
+from tools.import_town_stats import Town, county_key, norm_name, read_towns
 
 SOURCE_FBI = 'fbi'
 #: Region-id prefixes a town can start at with figures of its own.
@@ -75,9 +75,6 @@ _AGENCY_TAIL = re.compile(
 )
 _AGENCY_HEAD = re.compile(r'^(?:Metropolitan|Metro)\s+', re.IGNORECASE)
 _MUNICIPAL_WORD = re.compile(r'\s+(?:City|Town|Village|Borough|Boro|Township|Twp)$', re.IGNORECASE)
-_COUNTY_WORD = re.compile(
-    r'\s+(?:county|parish|borough|census area|municipality|city and borough|municipio)$'
-)
 
 
 @dataclass(frozen=True)
@@ -159,18 +156,6 @@ def agency_town_names(agency_name: str) -> list[str]:
     lead = re.split(r'[-/]', short, maxsplit=1)[0].strip()
     names = [base, short, lead, f'{short} City']
     return list(dict.fromkeys(name for name in names if name))
-
-
-def county_key(name: str) -> str:
-    """Normalise a county name for matching, without its "County"/"Parish" word.
-
-    Args:
-        name: ``'Lake County'``, ``'LAKE'``, ``'Orleans Parish'`` …
-
-    Returns:
-        The comparison key (``'lake'``, ``'orleans'``).
-    """
-    return _COUNTY_WORD.sub('', norm_name(name))
 
 
 def agency_years(agency: Mapping[str, Any]) -> dict[str, dict[int, Pool]]:

@@ -8,6 +8,7 @@ against the isolated temp sidecar (the ``client`` fixture).
 from __future__ import annotations
 
 import zipfile
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -24,12 +25,15 @@ from tools.import_town_stats import (
     ZillowRow,
     acs_period,
     build,
+    college_stats,
     empty_sources,
+    lodging_metric,
     match_cousub,
     match_place,
     match_zillow_city,
     match_zillow_metros,
     norm_name,
+    perdiem_stats,
     read_acs_table,
     read_cbsa,
     read_gazetteer_counties,
@@ -536,3 +540,124 @@ def test_empty_sources_names_what_parsed_to_nothing():
         'Gazetteer counties',
         'CBSA delineation',
     ]
+
+
+# --- per diem + colleges ----------------------------------------------------------------
+
+
+def _rate(city: str, state: str, county: str | None, jan: str = '125', jul: str = '173') -> dict:
+    """A GSA lodging row: ``jan`` November–April, ``jul`` May–October."""
+    months = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')
+    row = {m: (jul if 4 <= i <= 9 else jan) for i, m in enumerate(months)}
+    return {**row, 'City': city, 'State': state, 'County': county, 'Meals': '80'}
+
+
+def test_perdiem_stats_places_each_area_and_the_standard_rate():
+    counties = {
+        '08013': 'Boulder County',
+        '08014': 'Broomfield County',
+        '42043': 'Dauphin County',
+        '51159': 'Richmond County',
+        '11001': 'District of Columbia',
+    }
+    richmond = Town('9', 'Richmond', 'VA', 'Virginia', '760', 37.54, -77.44, 226_000)
+    document = {
+        'fiscal_year': 2027,
+        'rates': [
+            _rate('Standard Rate', 'AL', None, '113', '113'),
+            _rate('Standard Rate', 'CO', None, '113', '113'),
+            _rate('Boulder / Broomfield', 'CO', 'Boulder / Broomfield'),
+            _rate('Harrisburg', 'PA', 'Dauphin  excluding Hershey', '130', '130'),
+            _rate('Richmond', 'VA', 'City of Richmond', '150', '150'),
+            _rate(
+                'District of Columbia', 'DC', 'Washington DC (also the cities of …)', '203', '192'
+            ),
+            _rate('Nowhere', 'CO', 'Atlantis', '1', '1'),
+        ],
+    }
+    report: Counter[str] = Counter()
+    rows = perdiem_stats(
+        document,
+        {'CO': '08', 'PA': '42', 'VA': '51', 'DC': '11'},
+        counties,
+        [richmond],
+        {'9': 'place:5167000'},
+        report,
+    )
+    stats = {(rid, metric): value for rid, metric, _, value, _ in rows}
+    assert stats[('county:08013', 'lodging_m01')] == 125.0
+    assert stats[('county:08014', 'lodging_m07')] == 173.0
+    assert stats[('us', lodging_metric(12))] == 113.0
+    # Prose that names a county of the state still lands on it …
+    assert stats[('county:42043', 'lodging_m06')] == 130.0
+    # … but "City of Richmond" is the city, never Richmond County.
+    assert stats[('place:5167000', 'lodging_m06')] == 150.0
+    assert ('county:51159', 'lodging_m06') not in stats
+    assert stats[('county:11001', 'lodging_m01')] == 203.0
+    assert all(source == 'gsa' and period == 'FY2027' for _, _, source, _, period in rows)
+    assert report == {'per diem areas': 4, 'per diem areas unplaced': 1}
+
+
+def _school(city: str, size: int, lat: float, lon: float, **extra) -> dict:
+    """A Scorecard record in Pennsylvania."""
+    return {
+        'school.city': city,
+        'school.state': 'PA',
+        'location.lat': lat,
+        'location.lon': lon,
+        'latest.student.size': size,
+        'latest.student.grad_students': 0,
+        **extra,
+    }
+
+
+def test_college_stats_pools_onto_the_real_town():
+    towns = [
+        Town('1', 'State College', 'PA', 'Pennsylvania', '027', 40.79, -77.86, 40_000),
+        Town('2', 'University Park', 'PA', 'Pennsylvania', '027', 40.80, -77.86, 8_000),
+        Town('3', 'Bellefonte', 'PA', 'Pennsylvania', '027', 40.91, -77.78, 6_000),
+        Town('4', 'Hamlet', 'PA', 'Pennsylvania', '027', 40.80, -77.87, 50_000),
+    ]
+    links = {
+        '1': 'place:4273808',
+        '2': 'place:4279000',
+        '3': 'place:4205256',
+        '4': 'county:42027',  # no region of its own: never a college town
+    }
+    schools = [
+        _school('University Park', 48_000, 40.80, -77.86),  # campus-only mailing city
+        _school('State College', 500, 40.79, -77.86),
+        _school('Bellefonte', 300, 40.91, -77.78),
+        _school('Bellefonte', 900, 40.91, -77.78, **{'school.online_only': 1}),
+        _school('Elsewhere', 700, 39.0, -75.0),
+        _school('Bellefonte', 0, 40.91, -77.78),
+    ]
+    report: Counter[str] = Counter()
+    rows = college_stats(schools, towns, links, report)
+    assert {rid: value for rid, _, _, value, _ in rows} == {
+        'place:4273808': 48_500.0,
+        'place:4205256': 300.0,
+    }
+    assert report == {'colleges placed': 3, 'colleges without a town': 1}
+
+
+def test_write_leaves_optional_sources_alone_when_not_rebuilt(client):
+    conn = get_connection()
+    first = _build()
+    first.sources |= {'gsa'}
+    first.stats.append(('us', 'lodging_m01', 'gsa', 113.0, 'FY2027'))
+    write(conn, first)
+    write(conn, _build(), force=True)  # no per-diem file this time
+    assert (
+        conn.execute("SELECT value FROM places_db.region_stats WHERE source = 'gsa'").fetchone()[0]
+        == 113.0
+    )
+    rebuilt = _build()
+    rebuilt.sources |= {'gsa'}
+    write(conn, rebuilt, force=True)  # a per-diem file with nothing for this region
+    assert (
+        conn.execute("SELECT count(*) FROM places_db.region_stats WHERE source = 'gsa'").fetchone()[
+            0
+        ]
+        == 0
+    )

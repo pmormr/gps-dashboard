@@ -19,6 +19,16 @@ Sources (all US-only; Canadian and Mexican towns get no stats):
 * **Zillow ZHVI all-homes** city / county / metro / state CSVs
   (``--zillow-city`` …) — "typical home value"; only the latest month is kept.
 
+* **GSA lodging per diem** (``--perdiem``, optional) — the federal lodging
+  allowance by calendar month for each rate area (one or more counties), with
+  the standard rate for everywhere else; a cost-of-visiting figure whose
+  monthly swing shows the tourist season.
+* **College Scorecard** (``--colleges``, optional) — operating institutions
+  with enrolment and coordinates, pooled per town (the college-town flag).
+
+The two optional sources need an api.data.gov key to download; when a file is
+not given, that source's existing rows are left in place.
+
 The towns are the GeoNames settlements already in the sidecar
 (``source = 'geonames'``); their ``admin1Code``/``admin2Code`` details give the
 state and county, so the GeoNames import must have run with those keys.
@@ -54,6 +64,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 from xml.etree import ElementTree
 
 from api.db import US_REGION_ID, get_connection, init_db, now_canonical, region_id
@@ -62,8 +73,19 @@ from common.geo import haversine_m
 
 METRIC_INCOME = 'income'
 METRIC_HOME_VALUE = 'home_value'
+METRIC_STUDENTS = 'students'
 SOURCE_ACS = 'acs'
 SOURCE_ZILLOW = 'zillow'
+SOURCE_GSA = 'gsa'
+SOURCE_SCORECARD = 'scorecard'
+#: The GSA table's month columns, in calendar order.
+MONTHS: tuple[str, ...] = (
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+)  # fmt: skip
+#: A college must sit this close to the town its mailing city names, km.
+COLLEGE_MATCH_KM = 30.0
+#: How far a campus-only mailing city looks for the real town beside it, km.
+COLLEGE_NEIGHBOUR_KM = 5.0
 
 #: Smallest distance cut for a town → Census place match, km.
 MATCH_MIN_KM = 5.0
@@ -114,6 +136,9 @@ _COUSUB_LSAD = re.compile(
 _ACS_GEO = re.compile(
     r'^(?:(0100000US)|0400000US(\d{2})|0500000US(\d{5})|0600000US(\d{10})|1600000US(\d{7})'
     r'|310[A-Z0-9]{4}US(\d{5}))$'
+)
+_COUNTY_WORD = re.compile(
+    r'\s+(?:county|parish|borough|census area|municipality|city and borough|municipio)$'
 )
 _ACS_YEAR = re.compile(r'5y(\d{4})', re.IGNORECASE)
 _XLSX_NS = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
@@ -197,12 +222,15 @@ class Build:
         regions: ``(region_id, kind, name, parent_id, metro_id)`` rows.
         stats: ``(region_id, metric, source, value, period)`` rows.
         town_regions: ``(GeoNames id, region_id)`` rows.
+        sources: The ``region_stats`` sources this build covers — the ones
+            a write replaces.
         report: Counters for the run summary.
     """
 
     regions: list[tuple[str, str, str, str | None, str | None]] = field(default_factory=list)
     stats: list[tuple[str, str, str, float, str]] = field(default_factory=list)
     town_regions: list[tuple[str, str]] = field(default_factory=list)
+    sources: set[str] = field(default_factory=lambda: {SOURCE_ACS, SOURCE_ZILLOW})
     report: Counter[str] = field(default_factory=Counter)
 
 
@@ -579,6 +607,205 @@ def read_towns(conn: sqlite3.Connection) -> list[Town]:
     return towns
 
 
+def county_key(name: str) -> str:
+    """Normalise a county name for matching, without its "County"/"Parish" word.
+
+    Args:
+        name: ``'Lake County'``, ``'LAKE'``, ``'Orleans Parish'`` …
+
+    Returns:
+        The comparison key (``'lake'``, ``'orleans'``).
+    """
+    return _COUNTY_WORD.sub('', norm_name(name))
+
+
+def lodging_metric(month: int) -> str:
+    """The region metric holding one calendar month's lodging per diem.
+
+    Args:
+        month: 1–12.
+
+    Returns:
+        ``'lodging_m01'`` … ``'lodging_m12'``.
+    """
+    return f'lodging_m{month:02d}'
+
+
+def perdiem_targets(
+    rate: Mapping[str, Any],
+    state: str,
+    county_fips: Mapping[tuple[str, str], str],
+    towns: Mapping[tuple[str, str], Sequence[Town]],
+    town_regions: Mapping[str, str],
+) -> list[str]:
+    """The regions one GSA rate area covers.
+
+    The table's ``County`` column is usually a ``/``-separated county list,
+    but a few dozen rows are prose ("City limits of Sedona", "Dauphin
+    excluding Hershey", the Washington DC area's sentence). In order: the
+    listed counties; else, when the text does not single out a city, any
+    county of the state it names; else the towns in the ``City`` column, at
+    town level. Washington DC is its one county.
+
+    Args:
+        rate: One table row.
+        state: The row's state FIPS ('' = unknown).
+        county_fips: (state FIPS, :func:`county_key`) → county FIPS.
+        towns: Towns keyed by (USPS, normalised name).
+        town_regions: Town ``source_id`` → starting region id.
+
+    Returns:
+        Region ids; empty when nothing matches.
+    """
+    text = str(rate.get('County') or '')
+    listed = [
+        region_id('county', county_fips[key])
+        for part in text.split('/')
+        if (key := (state, county_key(part))) in county_fips
+    ]
+    if listed:
+        return listed
+    if rate.get('State') == 'DC' and (state, 'district of columbia') in county_fips:
+        return [region_id('county', county_fips[(state, 'district of columbia')])]
+    words = f' {norm_name(text)} '
+    if text and ' city ' not in words:
+        named = [
+            region_id('county', fips)
+            for (st, key), fips in sorted(county_fips.items())
+            if st == state and f' {key} ' in words
+        ]
+        if named:
+            return named
+    found: list[str] = []
+    for city in str(rate.get('City') or '').split('/'):
+        candidates = [
+            t
+            for t in towns.get((str(rate.get('State') or ''), norm_name(city)), ())
+            if town_regions.get(t.source_id, '').startswith(('place:', 'cousub:'))
+        ]
+        if candidates:
+            found.append(town_regions[max(candidates, key=lambda t: t.population).source_id])
+    return found
+
+
+def perdiem_stats(
+    document: Mapping[str, Any],
+    state_fips: Mapping[str, str],
+    counties: Mapping[str, str],
+    towns: Sequence[Town],
+    town_regions: Mapping[str, str],
+    report: Counter[str],
+) -> list[tuple[str, str, str, float, str]]:
+    """Turn the GSA lodging table into monthly stat rows per region.
+
+    Each rate area's regions (:func:`perdiem_targets` — its counties, or a
+    town when the area is one city) get its twelve monthly rates; the
+    ``Standard Rate`` row — everywhere not in an area — goes on the national
+    region, where a read for an unlisted county ends up.
+
+    Args:
+        document: ``{'fiscal_year', 'rates'}`` as the updater stages it.
+        state_fips: USPS → state FIPS.
+        counties: County FIPS → name.
+        towns: The US settlements.
+        town_regions: Town ``source_id`` → starting region id.
+        report: Run counters (updated in place).
+
+    Returns:
+        ``(region_id, metric, source, value, period)`` rows.
+    """
+    period = f'FY{document.get("fiscal_year")}'
+    county_fips = {(fips[:2], county_key(name)): fips for fips, name in counties.items()}
+    by_name: dict[tuple[str, str], list[Town]] = defaultdict(list)
+    for town in towns:
+        by_name[(town.state, norm_name(town.name))].append(town)
+    rows: dict[tuple[str, str], tuple[str, str, str, float, str]] = {}
+    standard_done = False
+    for rate in document.get('rates') or ():
+        try:
+            monthly = [float(rate[month]) for month in MONTHS]
+        except (KeyError, TypeError, ValueError):
+            continue
+        if (rate.get('City') or '').strip().lower() == 'standard rate':
+            targets = [] if standard_done else [US_REGION_ID]
+            standard_done = True
+        else:
+            state = state_fips.get(rate.get('State') or '', '')
+            targets = perdiem_targets(rate, state, county_fips, by_name, town_regions)
+            report['per diem areas' if targets else 'per diem areas unplaced'] += 1
+        for target in targets:
+            for month, value in enumerate(monthly, start=1):
+                metric = lodging_metric(month)
+                rows[(target, metric)] = (target, metric, SOURCE_GSA, value, period)
+    return list(rows.values())
+
+
+def college_stats(
+    schools: Sequence[Mapping[str, Any]],
+    towns: Sequence[Town],
+    town_regions: Mapping[str, str],
+    report: Counter[str],
+) -> list[tuple[str, str, str, float, str]]:
+    """Pool college enrolment onto the towns the colleges are in.
+
+    A school belongs to the town its mailing city names, when that town is
+    within :data:`COLLEGE_MATCH_KM` of the school's coordinates and has a
+    region of its own (a place or township — a county-wide student count
+    says nothing about one town). A mailing city that is only the campus —
+    fewer residents than students (Penn State's "University Park") — or
+    that matches no town hands the school to the most populous town within
+    :data:`COLLEGE_NEIGHBOUR_KM` instead (State College). Online-only
+    schools are left out; a mostly online school with a campus (the
+    enrolment is not split) still counts in full, which overstates a few
+    towns.
+
+    Args:
+        schools: Scorecard records (flat ``'school.city'``-style keys).
+        towns: The US settlements.
+        town_regions: Town ``source_id`` → starting region id.
+        report: Run counters (updated in place).
+
+    Returns:
+        ``(region_id, 'students', source, enrolment, period)`` rows.
+    """
+    own = [t for t in towns if town_regions.get(t.source_id, '').startswith(('place:', 'cousub:'))]
+    by_name: dict[tuple[str, str], list[Town]] = defaultdict(list)
+    by_state: dict[str, list[Town]] = defaultdict(list)
+    for town in own:
+        by_name[(town.state, norm_name(town.name))].append(town)
+        by_state[town.state].append(town)
+    pooled: Counter[str] = Counter()
+    for school in schools:
+        students = (school.get('latest.student.size') or 0) + (
+            school.get('latest.student.grad_students') or 0
+        )
+        lat, lon = school.get('location.lat'), school.get('location.lon')
+        if students <= 0 or lat is None or lon is None or school.get('school.online_only') == 1:
+            continue
+        state = school.get('school.state') or ''
+        named = [
+            (haversine_m(lat, lon, t.lat, t.lon), t)
+            for t in by_name.get((state, norm_name(school.get('school.city') or '')), ())
+        ]
+        distance_m, home = min(named, key=lambda pair: pair[0], default=(math.inf, None))
+        if home is None or distance_m > COLLEGE_MATCH_KM * 1000.0 or home.population < students:
+            neighbours = [
+                t
+                for t in by_state.get(state, ())
+                if haversine_m(lat, lon, t.lat, t.lon) <= COLLEGE_NEIGHBOUR_KM * 1000.0
+            ]
+            home = max(neighbours, key=lambda t: t.population, default=home)
+            if home is None or (not neighbours and distance_m > COLLEGE_MATCH_KM * 1000.0):
+                report['colleges without a town'] += 1
+                continue
+        report['colleges placed'] += 1
+        pooled[town_regions[home.source_id]] += students
+    return [
+        (rid, METRIC_STUDENTS, SOURCE_SCORECARD, float(n), 'latest')
+        for rid, n in sorted(pooled.items())
+    ]
+
+
 def match_place(
     town: Town, index: Mapping[tuple[str, str], Sequence[CensusPlace]]
 ) -> CensusPlace | None:
@@ -737,6 +964,8 @@ def build(
     county_cbsa: Mapping[str, str],
     acs: Mapping[str, tuple[Mapping[str, float], str]],
     zillow: Mapping[str, Sequence[ZillowRow]],
+    perdiem: Mapping[str, Any] | None = None,
+    colleges: Sequence[Mapping[str, Any]] | None = None,
 ) -> Build:
     """Join the sources into region, stat and town-link rows.
 
@@ -756,6 +985,8 @@ def build(
         county_cbsa: County FIPS → CBSA code.
         acs: Metric → (``region_id`` → estimate, period) from the ACS tables.
         zillow: Zillow rows by file (``city``/``county``/``metro``/``state``).
+        perdiem: The staged GSA lodging table, or None to leave its rows alone.
+        colleges: The staged Scorecard schools, or None to leave theirs alone.
 
     Returns:
         The rows to write and the run report.
@@ -875,6 +1106,14 @@ def build(
                     row.period,
                 )
             )
+    if perdiem is not None:
+        out.sources.add(SOURCE_GSA)
+        out.stats.extend(
+            perdiem_stats(perdiem, state_fips, counties, towns, dict(out.town_regions), out.report)
+        )
+    if colleges is not None:
+        out.sources.add(SOURCE_SCORECARD)
+        out.stats.extend(college_stats(colleges, towns, dict(out.town_regions), out.report))
     return out
 
 
@@ -943,8 +1182,9 @@ def check_sanity_floor(conn: sqlite3.Connection, incoming: int) -> None:
 def write(conn: sqlite3.Connection, built: Build, force: bool = False) -> None:
     """Replace the region tier with one build, in a single sidecar transaction.
 
-    Only this importer's own ``region_stats`` sources are replaced — rows
-    from other importers (the FBI crime rates) stay.
+    Only the ``region_stats`` sources this build covers are replaced — rows
+    from other importers (the FBI crime rates) stay, and so do the per-diem
+    and college rows when their file was not given.
 
     Args:
         conn: An open, initialised connection with the sidecar attached.
@@ -959,8 +1199,9 @@ def write(conn: sqlite3.Connection, built: Build, force: bool = False) -> None:
     synced_at = now_canonical()
     with conn:
         conn.execute('DELETE FROM places_db.regions')
-        conn.execute(
-            'DELETE FROM places_db.region_stats WHERE source IN (?, ?)', (SOURCE_ACS, SOURCE_ZILLOW)
+        conn.executemany(
+            'DELETE FROM places_db.region_stats WHERE source = ?',
+            [(source,) for source in sorted(built.sources)],
         )
         conn.execute('DELETE FROM places_db.town_regions')
         conn.executemany(
@@ -1005,6 +1246,18 @@ def print_report(built: Build) -> None:
         f'Zillow joins: {report["zillow cities"]:,} cities, {report["zillow metros"]:,} metros',
         flush=True,
     )
+    if SOURCE_GSA in built.sources:
+        print(
+            f'Per diem: {report["per diem areas"]:,} rate areas placed, '
+            f'{report["per diem areas unplaced"]:,} unplaced',
+            flush=True,
+        )
+    if SOURCE_SCORECARD in built.sources:
+        print(
+            f'Colleges: {report["colleges placed"]:,} placed in a town, '
+            f'{report["colleges without a town"]:,} not',
+            flush=True,
+        )
 
 
 def run(args: argparse.Namespace) -> int:
@@ -1061,12 +1314,26 @@ def run(args: argparse.Namespace) -> int:
     zillow = {
         kind: read_zillow(paths[f'zillow_{kind}']) for kind in ('city', 'county', 'metro', 'state')
     }
+    perdiem = json.loads(Path(args.perdiem).read_text()) if args.perdiem else None
+    colleges = json.loads(Path(args.colleges).read_text())['schools'] if args.colleges else None
     empty = empty_sources(places, cousubs, counties, cbsa_titles, acs, zillow)
+    empty += ['GSA per diem'] if perdiem is not None and not perdiem.get('rates') else []
+    empty += ['College Scorecard'] if colleges is not None and not colleges else []
     if empty:
         print(f'Source parsed to nothing: {", ".join(empty)} — not writing.', file=sys.stderr)
         return 1
     built = build(
-        towns, places, cousubs, state_fips, counties, cbsa_titles, county_cbsa, acs, zillow
+        towns,
+        places,
+        cousubs,
+        state_fips,
+        counties,
+        cbsa_titles,
+        county_cbsa,
+        acs,
+        zillow,
+        perdiem,
+        colleges,
     )
     print_report(built)
     if args.dry_run:
@@ -1103,6 +1370,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument('--zillow-county', required=True, help='Zillow ZHVI county CSV')
     parser.add_argument('--zillow-metro', required=True, help='Zillow ZHVI metro CSV')
     parser.add_argument('--zillow-state', required=True, help='Zillow ZHVI state CSV')
+    parser.add_argument('--perdiem', help='Staged GSA lodging per-diem JSON (optional)')
+    parser.add_argument('--colleges', help='Staged College Scorecard JSON (optional)')
     parser.add_argument('--dry-run', action='store_true', help='Report without writing')
     parser.add_argument('--force', action='store_true', help='Skip the sanity floor')
     parser.add_argument('--db', help='Main SQLite DB path override')

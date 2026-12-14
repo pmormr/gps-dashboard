@@ -4,6 +4,7 @@ downloads against a faked ``requests`` session, and staged-file detection.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import TracebackType
 from typing import Any
@@ -160,6 +161,7 @@ def test_download_townstats_returns_every_importer_argument(
 
     monkeypatch.setattr(fetch, 'latest_acs_year', lambda: 2024)
     monkeypatch.setattr(fetch, 'download', fake_download)
+    monkeypatch.setattr(fetch, 'find_api_key', lambda: None)
     files = fetch.download_townstats()
     assert all(path.parent == staging / 'townstats' for path in files.values())
     assert len({path.name for path in files.values()}) == len(files) == 10
@@ -170,3 +172,41 @@ def test_download_townstats_returns_every_importer_argument(
     ]
     args = import_town_stats.parse_args(argv)
     assert Path(args.zillow_metro) == files['zillow_metro']
+
+
+def test_download_townstats_adds_the_keyed_sources_when_a_key_exists(
+    staging: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tools import import_town_stats
+
+    def fake_download(url: str, dest: Path, timeout: float = 60.0) -> Path:
+        return dest
+
+    def fake_keyed(url: str, key: str, params: Any = None) -> Any:
+        assert key == 'k'
+        if 'perdiem' in url:
+            return [] if url.endswith('/2027') else [{'City': 'Standard Rate'}]
+        page = int(params['page'])
+        return {'results': [{'id': page}] * (fetch.SCORECARD_PAGE if page == 0 else 3)}
+
+    monkeypatch.setattr(fetch, 'latest_acs_year', lambda: 2024)
+    monkeypatch.setattr(fetch, 'download', fake_download)
+    monkeypatch.setattr(fetch, 'find_api_key', lambda: 'k')
+    monkeypatch.setattr(fetch, '_keyed_json', fake_keyed)
+    monkeypatch.setattr(fetch, 'perdiem_fiscal_year', lambda: 2027)
+    files = fetch.download_townstats()
+    assert len(files) == 12
+    perdiem = json.loads(files['perdiem'].read_text())
+    # FY2027 is not published in this fake: the table falls back a year.
+    assert perdiem == {'fiscal_year': 2026, 'rates': [{'City': 'Standard Rate'}]}
+    assert len(json.loads(files['colleges'].read_text())['schools']) == fetch.SCORECARD_PAGE + 3
+    argv = [p for n, path in files.items() for p in (f'--{n.replace("_", "-")}', str(path))]
+    assert import_town_stats.parse_args(argv).perdiem == str(files['perdiem'])
+
+
+def test_perdiem_fiscal_year_turns_over_in_october() -> None:
+    from datetime import UTC, datetime
+
+    assert fetch.perdiem_fiscal_year(datetime(2026, 9, 30, tzinfo=UTC)) == 2026
+    assert fetch.perdiem_fiscal_year(datetime(2026, 10, 1, tzinfo=UTC)) == 2027
+    assert fetch.perdiem_fiscal_year(datetime(2026, 12, 13, tzinfo=UTC)) == 2027

@@ -10,7 +10,14 @@ from __future__ import annotations
 from api.db import REGION_METRIC_SOURCES, get_connection
 from tools.import_fbi_crime import OFFENSE_METRICS
 from tools.import_places import GEONAMES_KIND_RANKS, GNIS_KIND_RANKS, Place, load
-from tools.import_town_stats import METRIC_HOME_VALUE, METRIC_INCOME, Build, write
+from tools.import_town_stats import (
+    METRIC_HOME_VALUE,
+    METRIC_INCOME,
+    METRIC_STUDENTS,
+    Build,
+    lodging_metric,
+    write,
+)
 
 
 def _settlement(source_id: str, name: str) -> Place:
@@ -69,9 +76,14 @@ def _seed() -> dict[str, int]:
 
 
 def test_importer_metrics_are_the_ones_the_read_knows():
-    assert {METRIC_INCOME, METRIC_HOME_VALUE, *OFFENSE_METRICS.values()} == set(
-        REGION_METRIC_SOURCES
-    )
+    written = {
+        METRIC_INCOME,
+        METRIC_HOME_VALUE,
+        METRIC_STUDENTS,
+        *OFFENSE_METRICS.values(),
+        *(lodging_metric(month) for month in range(1, 13)),
+    }
+    assert written == set(REGION_METRIC_SOURCES)
 
 
 def test_headline_prefers_zillow_and_walks_up_for_a_missing_metric(client):
