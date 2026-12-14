@@ -233,7 +233,11 @@ def download_townstats() -> dict[str, Path]:
     for arg, table in ACS_TABLES.items():
         url = ACS_TABLE_URL.format(year=year, table=table)
         files[arg] = download(url, stage / url.rsplit('/', 1)[1])
-    for arg, kind in (('gaz_places', 'place'), ('gaz_counties', 'counties')):
+    for arg, kind in (
+        ('gaz_places', 'place'),
+        ('gaz_cousubs', 'cousubs'),
+        ('gaz_counties', 'counties'),
+    ):
         url = GAZETTEER_URL.format(kind=kind)
         files[arg] = download(url, stage / url.rsplit('/', 1)[1])
     files['cbsa'] = download(CBSA_URL, stage / CBSA_URL.rsplit('/', 1)[1])

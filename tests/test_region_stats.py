@@ -43,6 +43,7 @@ def test_region_id_root_ignores_code():
 
 
 def test_region_id_rejects_unknown_kind_and_missing_code():
+    assert region_id('cousub', '3402320230') == 'cousub:3402320230'
     with pytest.raises(ValueError):
         region_id('tract', '08065000100')
     with pytest.raises(ValueError):

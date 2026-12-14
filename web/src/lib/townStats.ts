@@ -35,6 +35,9 @@ const CELLS: readonly CellSpec[] = [
   { metric: 'property_crime', label: 'PROP', line: 2, as: 'ratio' },
 ]
 
+/** Region kinds that are the town itself — a Census place, or a township / New England town. */
+const TOWN_KINDS: ReadonlySet<string> = new Set(['place', 'cousub'])
+
 /** Compact dollars: $950 · $86k · $498k · $1.4M. */
 export function fmtDollars(n: number): string {
   const v = Math.max(0, n)
@@ -57,7 +60,7 @@ function usValue(stats: PlaceStatsResponse, metric: string): number | null {
 }
 
 function cell(spec: CellSpec, stat: HeadlineStat, stats: PlaceStatsResponse): StatCell | null {
-  const wide = stat.kind !== 'place'
+  const wide = !TOWN_KINDS.has(stat.kind)
   const where = `${stat.name} · ${stat.source.toUpperCase()} ${stat.period}`
   let text: string
   let title = where

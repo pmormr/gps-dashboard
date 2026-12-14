@@ -385,7 +385,7 @@ export interface RegionStat {
 /** A headline stat: the value plus the region it resolved at. */
 export interface HeadlineStat extends RegionStat {
   region_id: string
-  /** `place` = the town's own figure; anything else is a wider region's. */
+  /** `place` / `cousub` = the town's own figure; anything else is a wider region's. */
   kind: string
   name: string
 }

@@ -57,6 +57,14 @@ describe('statCells', () => {
     expect(cells[0].title).toBe('Lake County · ACS 2020-2024')
   })
 
+  it('treats a township figure as the town\'s own', () => {
+    const base = response()
+    const township = response({
+      stats: { income: { ...base.stats.income, kind: 'cousub', name: 'Edison' } },
+    })
+    expect(statCells(township, 7).map((c) => [c.text, c.wide])).toEqual([['$97k', false]])
+  })
+
   it('skips a metric the response lacks', () => {
     const only = response({ stats: { home_value: response().stats.home_value } })
     expect(statCells(only, 7).map((c) => c.metric)).toEqual(['home_value'])

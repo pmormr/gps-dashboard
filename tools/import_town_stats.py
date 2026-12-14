@@ -10,9 +10,10 @@ Sources (all US-only; Canadian and Mexican towns get no stats):
 * **ACS 5-year table-based summary files** (``--acs-income`` B19013 median
   household income, ``--acs-home-value`` B25077 median home value) — one
   pipe-delimited ``.dat`` per table carrying every geography, keyless.
-* **Census Gazetteer** place + county files (``--gaz-places``,
-  ``--gaz-counties``) — names, internal points and land area, used to match
-  a GeoNames settlement to its Census place.
+* **Census Gazetteer** place, county-subdivision + county files
+  (``--gaz-places``, ``--gaz-cousubs``, ``--gaz-counties``) — names, internal
+  points and land area, used to match a GeoNames settlement to its Census
+  place, or to its township / New England town when it is not a place.
 * **Census CBSA delineation file** (``--cbsa``, ``list1_<year>.xlsx``) —
   county → metro/micropolitan area.
 * **Zillow ZHVI all-homes** city / county / metro / state CSVs
@@ -24,13 +25,15 @@ state and county, so the GeoNames import must have run with those keys.
 
 Matching a town to a Census place is by normalised name + state, nearest
 candidate, inside a distance cut scaled to the place's own size (a sprawling
-city's internal point sits far from the GeoNames point). Unmatched towns
-start at their county.
+city's internal point sits far from the GeoNames point). A town that is no
+Census place is tried against the active county subdivisions of its own
+county (Edison, NJ is a township); what is left starts at its county.
 
 Usage::
 
     uv run tools/import_town_stats.py --acs-income acsdt5y2024-b19013.dat \\
         --acs-home-value acsdt5y2024-b25077.dat --gaz-places 2024_Gaz_place_national.zip \\
+        --gaz-cousubs 2024_Gaz_cousubs_national.zip \\
         --gaz-counties 2024_Gaz_counties_national.zip --cbsa list1_2023.xlsx \\
         --zillow-city City_zhvi.csv --zillow-county County_zhvi.csv \\
         --zillow-metro Metro_zhvi.csv --zillow-state State_zhvi.csv [--dry-run]
@@ -103,8 +106,13 @@ _LSAD = re.compile(
     r'\s+(city and borough|municipality|comunidad|zona urbana|township|corporation'
     r'|city|town|village|borough|CDP)$'
 )
+_COUSUB_LSAD = re.compile(
+    r'\s+(charter township|township|town|plantation|city|village|borough|gore|grant'
+    r'|location|purchase)$',
+    re.IGNORECASE,
+)
 _ACS_GEO = re.compile(
-    r'^(?:(0100000US)|0400000US(\d{2})|0500000US(\d{5})|1600000US(\d{7})'
+    r'^(?:(0100000US)|0400000US(\d{2})|0500000US(\d{5})|0600000US(\d{10})|1600000US(\d{7})'
     r'|310[A-Z0-9]{4}US(\d{5}))$'
 )
 _ACS_YEAR = re.compile(r'5y(\d{4})', re.IGNORECASE)
@@ -138,10 +146,11 @@ class Town:
 
 @dataclass(frozen=True)
 class CensusPlace:
-    """One Census place from the Gazetteer.
+    """One Census place — or county subdivision — from the Gazetteer.
 
     Attributes:
-        geoid: Seven-digit place GEOID (state FIPS + place code).
+        geoid: Seven-digit place GEOID (state FIPS + place code), or a
+            county subdivision's ten digits (state + county + subdivision).
         name: Name without its legal/statistical suffix ("Leadville").
         state: USPS state code.
         lat: Internal-point latitude.
@@ -324,6 +333,43 @@ def read_gazetteer_counties(path: Path) -> dict[str, str]:
     return {rec['GEOID']: rec['NAME'] for rec in _gazetteer_rows(path) if rec.get('GEOID')}
 
 
+def read_gazetteer_cousubs(path: Path) -> dict[tuple[str, str], list[CensusPlace]]:
+    """Read the Gazetteer county-subdivision file into a match index.
+
+    Only subdivisions that are working governments (``FUNCSTAT`` ``A`` — the
+    townships and towns of the Northeast and Midwest) are kept; elsewhere
+    they are statistical areas nobody calls home.
+
+    Args:
+        path: ``<year>_Gaz_cousubs_national.zip`` (or its text member).
+
+    Returns:
+        ``(state, normalised name)`` → subdivisions, named without their
+        "township"/"town" suffix.
+    """
+    index: dict[tuple[str, str], list[CensusPlace]] = defaultdict(list)
+    for rec in _gazetteer_rows(path):
+        if rec.get('FUNCSTAT') != 'A':
+            continue
+        try:
+            lat, lon = float(rec['INTPTLAT']), float(rec['INTPTLONG'])
+            area_m2 = float(rec['ALAND']) + float(rec['AWATER'])
+        except (KeyError, ValueError):
+            continue
+        name = _COUSUB_LSAD.sub('', rec['NAME'])
+        index[(rec['USPS'], norm_name(name))].append(
+            CensusPlace(
+                geoid=rec['GEOID'],
+                name=name,
+                state=rec['USPS'],
+                lat=lat,
+                lon=lon,
+                radius_km=math.sqrt(area_m2 / math.pi) / 1000.0,
+            )
+        )
+    return dict(index)
+
+
 def acs_period(path: Path) -> str:
     """Derive an ACS 5-year table's span from its file name.
 
@@ -343,7 +389,8 @@ def acs_period(path: Path) -> str:
 def read_acs_table(path: Path) -> dict[str, float]:
     """Read one ACS table-based summary file's first estimate per region.
 
-    Keeps the nation, state, county, place and metro/micropolitan rows.
+    Keeps the nation, state, county, county-subdivision, place and
+    metro/micropolitan rows.
     Non-positive estimates are the Census's "no value" codes and are dropped.
 
     Args:
@@ -352,7 +399,7 @@ def read_acs_table(path: Path) -> dict[str, float]:
     Returns:
         ``region_id`` → estimate.
     """
-    kinds = ('us', 'state', 'county', 'place', 'metro')
+    kinds = ('us', 'state', 'county', 'cousub', 'place', 'metro')
     values: dict[str, float] = {}
     with open(path, encoding='utf-8', errors='replace') as fh:
         next(fh, None)
@@ -563,6 +610,38 @@ def match_place(
     return best if distance_km <= cut else None
 
 
+def match_cousub(
+    town: Town, county_fips: str, index: Mapping[tuple[str, str], Sequence[CensusPlace]]
+) -> CensusPlace | None:
+    """Find the county subdivision a town that is no Census place is.
+
+    Township names repeat across a state (every other Ohio county has a
+    Washington township), so only subdivisions of the town's own county are
+    candidates; the nearest wins inside the same size-scaled cut as
+    :func:`match_place`.
+
+    Args:
+        town: The settlement.
+        county_fips: The town's five-digit county FIPS ('' = unknown, no match).
+        index: The :func:`read_gazetteer_cousubs` index.
+
+    Returns:
+        The matched subdivision, or None.
+    """
+    if not county_fips:
+        return None
+    key = norm_name(_COUSUB_LSAD.sub('', town.name, count=1))
+    candidates = [c for c in index.get((town.state, key), ()) if c.geoid.startswith(county_fips)]
+    if not candidates:
+        return None
+    distance_km, best = min(
+        ((haversine_m(town.lat, town.lon, c.lat, c.lon) / 1000.0, c) for c in candidates),
+        key=lambda pair: pair[0],
+    )
+    cut = max(MATCH_MIN_KM, MATCH_RADIUS_FACTOR * best.radius_km + MATCH_MARGIN_KM)
+    return best if distance_km <= cut else None
+
+
 def match_zillow_city(
     town: Town,
     place: CensusPlace,
@@ -651,6 +730,7 @@ def population_band(population: int) -> str:
 def build(
     towns: Sequence[Town],
     places: Mapping[tuple[str, str], Sequence[CensusPlace]],
+    cousubs: Mapping[tuple[str, str], Sequence[CensusPlace]],
     state_fips: Mapping[str, str],
     counties: Mapping[str, str],
     cbsa_titles: Mapping[str, str],
@@ -661,13 +741,15 @@ def build(
     """Join the sources into region, stat and town-link rows.
 
     Regions: the nation, every state and county, every metro/micropolitan
-    area, and each Census place some town matched. A county's parent is its
-    state (or the place it is a borough of, :data:`PLACE_OVER_COUNTIES`); a
-    place's parent is the county of its most populous matched town.
+    area, and each Census place or county subdivision some town matched. A
+    county's parent is its state (or the place it is a borough of,
+    :data:`PLACE_OVER_COUNTIES`); a place's parent is the county of its most
+    populous matched town; a subdivision's is its own county.
 
     Args:
         towns: The US settlements.
         places: The Gazetteer place index.
+        cousubs: The Gazetteer county-subdivision index.
         state_fips: USPS → state FIPS.
         counties: County FIPS → name.
         cbsa_titles: CBSA code → title.
@@ -704,6 +786,7 @@ def build(
         zillow_cities[(row.state, norm_name(row.name))].append(row)
 
     place_town: dict[str, tuple[CensusPlace, Town]] = {}
+    sub_town: dict[str, CensusPlace] = {}
     for town in sorted(towns, key=lambda t: -t.population):
         band = population_band(town.population)
         out.report[f'towns {band}'] += 1
@@ -717,6 +800,18 @@ def build(
             if place.geoid not in place_town:
                 place_town[place.geoid] = (place, town)
                 city = match_zillow_city(town, place, counties.get(county_fips, ''), zillow_cities)
+                if city is not None:
+                    out.stats.append(
+                        (rid, METRIC_HOME_VALUE, SOURCE_ZILLOW, city.value, city.period)
+                    )
+                    out.report['zillow cities'] += 1
+        elif (sub := match_cousub(town, county_fips, cousubs)) is not None:
+            out.report[f'cousub start {band}'] += 1
+            rid = region_id('cousub', sub.geoid)
+            out.town_regions.append((town.source_id, rid))
+            if sub.geoid not in sub_town:
+                sub_town[sub.geoid] = sub
+                city = match_zillow_city(town, sub, counties.get(county_fips, ''), zillow_cities)
                 if city is not None:
                     out.stats.append(
                         (rid, METRIC_HOME_VALUE, SOURCE_ZILLOW, city.value, city.period)
@@ -738,6 +833,12 @@ def build(
         else:
             parent, metro = region_id('county', county_fips), None
         out.regions.append((region_id('place', geoid), 'place', place.name, parent, metro))
+    for geoid, sub in sorted(sub_town.items()):
+        county = geoid[:5]
+        parent = (
+            region_id('county', county) if county in counties else region_id('state', geoid[:2])
+        )
+        out.regions.append((region_id('cousub', geoid), 'cousub', sub.name, parent, None))
 
     known = {row[0] for row in out.regions}
     for metric, (values, period) in acs.items():
@@ -779,6 +880,7 @@ def build(
 
 def empty_sources(
     places: Mapping[tuple[str, str], Sequence[CensusPlace]],
+    cousubs: Mapping[tuple[str, str], Sequence[CensusPlace]],
     counties: Mapping[str, str],
     cbsa_titles: Mapping[str, str],
     acs: Mapping[str, tuple[Mapping[str, float], str]],
@@ -791,6 +893,7 @@ def empty_sources(
 
     Args:
         places: The Gazetteer place index.
+        cousubs: The Gazetteer county-subdivision index.
         counties: County FIPS → name.
         cbsa_titles: CBSA code → title.
         acs: Metric → (values, period) from the ACS tables.
@@ -804,6 +907,7 @@ def empty_sources(
         label
         for label, rows in (
             ('Gazetteer places', places),
+            ('Gazetteer county subdivisions', cousubs),
             ('Gazetteer counties', counties),
             ('CBSA delineation', cbsa_titles),
         )
@@ -888,7 +992,8 @@ def print_report(built: Build) -> None:
         if total:
             share = 100.0 * report[f'matched {band}'] / total
             print(
-                f'  {band:9} {total:6,} towns · {share:5.1f}% matched · '
+                f'  {band:9} {total:6,} towns · {share:5.1f}% a place · '
+                f'{report[f"cousub start {band}"]:,} a township/town · '
                 f'{report[f"county start {band}"]:,} start at county',
                 flush=True,
             )
@@ -917,6 +1022,7 @@ def run(args: argparse.Namespace) -> int:
             'acs_income',
             'acs_home_value',
             'gaz_places',
+            'gaz_cousubs',
             'gaz_counties',
             'cbsa',
             'zillow_city',
@@ -942,6 +1048,7 @@ def run(args: argparse.Namespace) -> int:
         return 1
     print(f'Read {len(towns):,} US towns from the sidecar', flush=True)
     places, state_fips = read_gazetteer_places(paths['gaz_places'])
+    cousubs = read_gazetteer_cousubs(paths['gaz_cousubs'])
     counties = read_gazetteer_counties(paths['gaz_counties'])
     cbsa_titles, county_cbsa = read_cbsa(paths['cbsa'])
     acs = {
@@ -954,11 +1061,13 @@ def run(args: argparse.Namespace) -> int:
     zillow = {
         kind: read_zillow(paths[f'zillow_{kind}']) for kind in ('city', 'county', 'metro', 'state')
     }
-    empty = empty_sources(places, counties, cbsa_titles, acs, zillow)
+    empty = empty_sources(places, cousubs, counties, cbsa_titles, acs, zillow)
     if empty:
         print(f'Source parsed to nothing: {", ".join(empty)} — not writing.', file=sys.stderr)
         return 1
-    built = build(towns, places, state_fips, counties, cbsa_titles, county_cbsa, acs, zillow)
+    built = build(
+        towns, places, cousubs, state_fips, counties, cbsa_titles, county_cbsa, acs, zillow
+    )
     print_report(built)
     if args.dry_run:
         print('Dry run — not writing.', flush=True)
@@ -987,6 +1096,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument('--acs-income', required=True, help='ACS B19013 .dat')
     parser.add_argument('--acs-home-value', required=True, help='ACS B25077 .dat')
     parser.add_argument('--gaz-places', required=True, help='Gazetteer place zip')
+    parser.add_argument('--gaz-cousubs', required=True, help='Gazetteer county-subdivision zip')
     parser.add_argument('--gaz-counties', required=True, help='Gazetteer counties zip')
     parser.add_argument('--cbsa', required=True, help='Census CBSA delineation xlsx')
     parser.add_argument('--zillow-city', required=True, help='Zillow ZHVI city CSV')

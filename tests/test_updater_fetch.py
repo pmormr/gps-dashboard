@@ -162,7 +162,7 @@ def test_download_townstats_returns_every_importer_argument(
     monkeypatch.setattr(fetch, 'download', fake_download)
     files = fetch.download_townstats()
     assert all(path.parent == staging / 'townstats' for path in files.values())
-    assert len({path.name for path in files.values()}) == len(files) == 9
+    assert len({path.name for path in files.values()}) == len(files) == 10
     assert any(url.endswith('acsdt5y2024-b19013.dat') for url in urls)
     # The returned names are exactly the importer's required file arguments.
     argv = [

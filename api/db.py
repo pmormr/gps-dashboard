@@ -932,8 +932,10 @@ def place_wiki_key(details: Mapping[str, Any]) -> str | None:
     return f'{lang}:{title}'
 
 
-#: Region kinds, smallest first. ``us`` is the single root.
-REGION_KINDS: tuple[str, ...] = ('place', 'county', 'metro', 'state', 'us')
+#: Region kinds, smallest first. ``cousub`` is a Census county subdivision
+#: that is a working government — a township or New England town, which the
+#: Census does not file as a place. ``us`` is the single root.
+REGION_KINDS: tuple[str, ...] = ('place', 'cousub', 'county', 'metro', 'state', 'us')
 #: The root region's id — the national row every chain ends at.
 US_REGION_ID = 'us'
 #: Area metrics and, for each, its sources in read-preference order. A read
@@ -961,8 +963,8 @@ def region_id(kind: str, code: str = '') -> str:
 
     Args:
         kind: One of :data:`REGION_KINDS`.
-        code: The Census code within that kind (place GEOID, county FIPS,
-            CBSA code, state FIPS); ignored for ``us``.
+        code: The Census code within that kind (place or county-subdivision
+            GEOID, county FIPS, CBSA code, state FIPS); ignored for ``us``.
 
     Returns:
         ``'<kind>:<code>'``, or :data:`US_REGION_ID` for the root.

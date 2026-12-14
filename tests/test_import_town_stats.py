@@ -25,6 +25,7 @@ from tools.import_town_stats import (
     acs_period,
     build,
     empty_sources,
+    match_cousub,
     match_place,
     match_zillow_city,
     match_zillow_metros,
@@ -32,6 +33,7 @@ from tools.import_town_stats import (
     read_acs_table,
     read_cbsa,
     read_gazetteer_counties,
+    read_gazetteer_cousubs,
     read_gazetteer_places,
     read_towns,
     read_zillow,
@@ -153,6 +155,21 @@ def test_read_gazetteer_counties_from_zip(tmp_path):
     assert read_gazetteer_counties(path) == {'08065': 'Lake County'}
 
 
+def test_read_gazetteer_cousubs_keeps_working_governments(tmp_path):
+    path = tmp_path / 'cousubs.txt'
+    path.write_text(
+        'USPS\tGEOID\tANSICODE\tNAME\tFUNCSTAT\tALAND\tAWATER\tALAND_SQMI\tAWATER_SQMI'
+        '\tINTPTLAT\tINTPTLONG\n'
+        'NJ\t3402320230\t1\tEdison township\tA\t78000000\t0\t30\t0\t40.50\t-74.35\n'
+        'MI\t2616313120\t2\tCanton charter township\tA\t93000000\t0\t36\t0\t42.31\t-83.48\n'
+        'CO\t0800190399\t3\tBrighton CCD\tS\t1\t0\t1\t0\t39.9\t-104.8\n'
+    )
+    index = read_gazetteer_cousubs(path)
+    assert set(index) == {('NJ', 'edison'), ('MI', 'canton')}
+    (edison,) = index[('NJ', 'edison')]
+    assert (edison.geoid, edison.name) == ('3402320230', 'Edison')
+
+
 def test_acs_period_from_file_name():
     assert acs_period(Path('acsdt5y2024-b19013.dat')) == '2020-2024'
     assert acs_period(Path('income.dat')) == '5-year'
@@ -167,6 +184,7 @@ def test_read_acs_table_keeps_the_region_kinds_and_drops_no_value_codes(tmp_path
         '0400000US08|95470|500\n'
         '0500000US08065|96575|9000\n'
         '1600000US0844320|86350|12000\n'
+        '0600000US3402320230|125145|6156\n'
         '1600000US0800001|-666666666|-222222222\n'
         '310M700US19740|105000|900\n'
         '1400000US08065961700|70000|8000\n'
@@ -176,6 +194,7 @@ def test_read_acs_table_keeps_the_region_kinds_and_drops_no_value_codes(tmp_path
         'state:08': 95470.0,
         'county:08065': 96575.0,
         'place:0844320': 86350.0,
+        'cousub:3402320230': 125145.0,
         'metro:19740': 105000.0,
     }
 
@@ -281,6 +300,21 @@ def test_match_place_uses_the_alias_table():
     assert match_place(town, {('ID', 'boise city'): [place]}) is place
 
 
+def test_match_cousub_stays_inside_the_towns_county():
+    here = CensusPlace('3402320230', 'Edison', 'NJ', 40.50, -74.35, 5.0)
+    elsewhere = CensusPlace('3400120230', 'Edison', 'NJ', 40.51, -74.36, 5.0)
+    index = {('NJ', 'edison'): [elsewhere, here]}
+    town = Town('5', 'Edison', 'NJ', 'New Jersey', '023', 40.52, -74.41, 100_000)
+    assert match_cousub(town, '34023', index) is here
+    # "… Township" in the GeoNames name still matches.
+    named = Town('6', 'Edison Township', 'NJ', 'New Jersey', '023', 40.52, -74.41, 100_000)
+    assert match_cousub(named, '34023', index) is here
+    assert match_cousub(town, '34099', index) is None
+    assert match_cousub(town, '', index) is None
+    far = Town('7', 'Edison', 'NJ', 'New Jersey', '023', 41.2, -74.41, 100_000)
+    assert match_cousub(far, '34023', index) is None
+
+
 def test_match_zillow_city_by_town_then_place_name():
     town, place = _town(name='Boise', state='ID'), _place(name='Boise City', state='ID')
     row = _zillow('Boise City', 'ID')
@@ -325,7 +359,9 @@ def _build() -> Build:
         _town(name='Twin Lakes', lat=39.08, lon=-106.38, population=200, source_id='2'),
         Town('3', 'Brooklyn', 'NY', 'New York', '047', 40.65, -73.95, 2_700_000),
         Town('4', 'New York City', 'NY', 'New York', '', 40.71, -74.0, 8_800_000),
+        Town('5', 'Hamden', 'NY', 'New York', '047', 40.66, -73.95, 60_000),
     ]
+    cousubs = {('NY', 'hamden'): [CensusPlace('3604735650', 'Hamden', 'NY', 40.66, -73.95, 5.0)]}
     places = {
         ('CO', 'leadville'): [_place()],
         ('NY', 'new york'): [
@@ -338,10 +374,12 @@ def _build() -> Build:
         'county:08065': 96000.0,
         'place:0844320': 86000.0,
         'place:0899999': 1.0,
+        'cousub:3604735650': 98000.0,
     }
     return build(
         towns,
         places,
+        cousubs,
         {'CO': '08', 'NY': '36'},
         {'08065': 'Lake County', '36047': 'Kings County'},
         {'35620': 'New York-Newark-Jersey City, NY-NJ'},
@@ -366,6 +404,7 @@ def test_build_links_each_town_to_its_starting_region():
         '2': 'county:08065',  # no Census place: starts at its county
         '3': 'county:36047',
         '4': 'place:3651000',
+        '5': 'cousub:3604735650',  # no Census place, but a township of its county
     }
 
 
@@ -378,6 +417,7 @@ def test_build_regions_and_parents():
     assert regions['county:36047'][3:] == ('place:3651000', 'metro:35620')
     assert regions['place:3651000'][3:] == ('state:36', 'metro:35620')
     assert regions['metro:35620'][1] == 'metro'
+    assert regions['cousub:3604735650'][1:] == ('cousub', 'Hamden', 'county:36047', None)
     # Only places a town matched become regions.
     assert 'place:0899999' not in regions
 
@@ -385,6 +425,7 @@ def test_build_regions_and_parents():
 def test_build_stats_only_for_known_regions():
     stats = {(rid, metric, source): value for rid, metric, source, value, _ in _build().stats}
     assert stats[('place:0844320', 'income', 'acs')] == 86000.0
+    assert stats[('cousub:3604735650', 'income', 'acs')] == 98000.0
     assert stats[('place:0844320', 'home_value', 'zillow')] == 497000.0
     assert stats[('county:08065', 'home_value', 'zillow')] == 508000.0
     assert stats[('state:08', 'home_value', 'zillow')] == 524000.0
@@ -434,7 +475,7 @@ def test_write_refuses_a_gutted_replace_unless_forced(client):
         SANITY_MIN_ROWS
     )
     write(conn, _build(), force=True)
-    assert conn.execute('SELECT count(*) FROM places_db.town_regions').fetchone()[0] == 4
+    assert conn.execute('SELECT count(*) FROM places_db.town_regions').fetchone()[0] == 5
 
 
 def test_read_towns_keeps_us_rows_with_admin_codes(client):
@@ -484,12 +525,14 @@ def test_empty_sources_names_what_parsed_to_nothing():
     places = {('CO', 'leadville'): [_place()]}
     acs = {'income': ({'us': 80000.0}, '2020-2024'), 'home_value': ({'state:08': 1.0}, 'x')}
     zillow = {'city': [_zillow('Leadville')], 'county': []}
-    assert empty_sources(places, {'08065': 'Lake County'}, {'1': 'A, CO'}, acs, zillow) == [
+    counties, metros = {'08065': 'Lake County'}, {'1': 'A, CO'}
+    assert empty_sources(places, places, counties, metros, acs, zillow) == [
         'ACS home_value',
         'Zillow county',
     ]
-    assert empty_sources({}, {}, {}, {}, {}) == [
+    assert empty_sources({}, {}, {}, {}, {}, {}) == [
         'Gazetteer places',
+        'Gazetteer county subdivisions',
         'Gazetteer counties',
         'CBSA delineation',
     ]
