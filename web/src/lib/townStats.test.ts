@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { PlaceStatsResponse } from './api'
-import { collegeFlag, fmtDollars, fmtRatio, statCells } from './townStats'
+import {
+  collegeFlag,
+  crimeTrends,
+  fmtDollars,
+  fmtRatio,
+  layerRows,
+  statCells,
+  trendGeometry,
+} from './townStats'
 
 function response(over: Partial<PlaceStatsResponse> = {}): PlaceStatsResponse {
   return {
@@ -188,5 +196,116 @@ describe('collegeFlag', () => {
     expect(collegeFlag(students(48104, 'county'), 7, 106803)).toBeNull()
     expect(collegeFlag(students(48104), 8, 106803)).toBeNull()
     expect(collegeFlag(students(48104), 7, null)).toBeNull()
+  })
+})
+
+function stat(value: number, source = 'fbi', period = '2023-2025') {
+  return { value, source, period }
+}
+
+function layered(): PlaceStatsResponse {
+  return response({
+    layers: [
+      {
+        region_id: 'place:0844320',
+        kind: 'place',
+        name: 'Leadville',
+        stats: { home_value: stat(497932, 'zillow'), violent_crime: stat(180) },
+      },
+      {
+        region_id: 'county:08065',
+        kind: 'county',
+        name: 'Lake County',
+        stats: {
+          income: stat(96575, 'acs'),
+          violent_crime: stat(540),
+          lodging_m01: stat(110, 'gsa'),
+          lodging_m07: stat(165, 'gsa'),
+        },
+      },
+      {
+        region_id: 'us',
+        kind: 'us',
+        name: 'United States',
+        stats: { income: stat(78538, 'acs'), violent_crime: stat(360), property_crime: stat(1917) },
+      },
+    ],
+  })
+}
+
+describe('layerRows', () => {
+  it('lists each layer with only the figures set at that layer', () => {
+    const rows = layerRows(layered(), 7, new Date(2026, 6, 4))
+    expect(rows.map((row) => [row.tag, row.name])).toEqual([
+      ['TOWN', 'Leadville'],
+      ['CO', 'Lake County'],
+      ['US', 'United States'],
+    ])
+    expect(rows[0].cells).toEqual([null, '$498k', '0.5×', null, null])
+    expect(rows[1].cells).toEqual(['$97k', null, '1.5×', null, '$165'])
+  })
+
+  it('shows the national rate itself in the US row', () => {
+    const rows = layerRows(layered(), 7, new Date(2026, 0, 4))
+    expect(rows[2].cells).toEqual(['$79k', null, '360', '1,917', null])
+    expect(rows[1].cells[4]).toBe('$110')
+  })
+
+  it('is empty for another place or no response', () => {
+    expect(layerRows(layered(), 8)).toEqual([])
+    expect(layerRows(null, 7)).toEqual([])
+  })
+})
+
+describe('crimeTrends', () => {
+  const history = {
+    violent_crime: {
+      region_id: 'place:0844320',
+      points: [
+        ['2000', 300],
+        ['2001', 600],
+        ['2003', 900],
+        ['2004', 300],
+      ] as [string, number][],
+      us: ['2000', '2001', '2002', '2003', '2004'].map((y): [string, number] => [y, 300]),
+    },
+  }
+
+  it('averages the trailing three years that have a figure, over the national rate', () => {
+    const [trend] = crimeTrends({ ...layered(), history }, 7)
+    expect(trend).toMatchObject({
+      metric: 'violent_crime',
+      label: 'VIOLENT',
+      region: 'Leadville',
+      firstYear: 2000,
+      lastYear: 2004,
+    })
+    expect(trend.ratios).toEqual([1, 1.5, null, 2.5, 2])
+    expect(trend.latest).toBe(2)
+  })
+
+  it('skips a metric with under two usable years and a year the nation lacks', () => {
+    const thin = {
+      violent_crime: { ...history.violent_crime, us: [['2000', 300]] as [string, number][] },
+    }
+    expect(crimeTrends({ ...layered(), history: thin }, 7)).toEqual([])
+    expect(crimeTrends({ ...layered(), history }, 8)).toEqual([])
+  })
+})
+
+describe('trendGeometry', () => {
+  it('keeps the national rate on the scale when every point is under it', () => {
+    const geometry = trendGeometry([0.2, null, 0.4], 100, 40, 0)
+    expect(geometry?.baseline).toBe(0)
+    expect(geometry?.path).toBe('M0.0 40.0 L100.0 30.0')
+    expect(geometry?.end).toEqual({ x: 100, y: 30 })
+  })
+
+  it('keeps the national rate on the scale when every point is over it', () => {
+    expect(trendGeometry([3, 2], 100, 40, 0)?.baseline).toBe(40)
+  })
+
+  it('is null without two points', () => {
+    expect(trendGeometry([null, 1.2], 100, 40)).toBeNull()
   })
 })

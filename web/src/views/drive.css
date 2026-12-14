@@ -123,6 +123,21 @@
   align-items: center;
   gap: 1px;
   text-align: center;
+  /* A button: tapping the readout opens the layer card (DriveLayerCard). */
+  pointer-events: auto;
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+/* Nothing to open (no town, or one with no region chain): touches fall
+   through to the map like the rest of the HUD bar. */
+.drive-hud-here:disabled {
+  pointer-events: none;
+  cursor: default;
 }
 
 .drive-hud-here .k {

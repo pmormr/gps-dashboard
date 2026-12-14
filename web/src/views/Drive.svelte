@@ -29,7 +29,13 @@
     mpsToMph,
   } from '../lib/geo'
   import { fmtMiles, fmtPopulation, type Here, placeLabel } from '../lib/compass'
-  import { collegeFlag, type StatCell, statCells } from '../lib/townStats'
+  import {
+    collegeFlag,
+    crimeTrends,
+    layerRows,
+    type StatCell,
+    statCells,
+  } from '../lib/townStats'
   import { cardinal, type Crumb, extendCrumbs } from '../lib/live'
   import { elevationRecords } from '../lib/records'
   import type { MapView as MapViewType } from '../lib/map'
@@ -43,6 +49,7 @@
     type WakeLockStatus,
   } from '../lib/wakelock'
   import DriveCompass from './DriveCompass.svelte'
+  import DriveLayerCard from './DriveLayerCard.svelte'
   import DriveMiniMap from './DriveMiniMap.svelte'
   import './map.css'
   import './drive.css'
@@ -64,6 +71,27 @@
   const hereCollege = $derived(
     here ? collegeFlag(hereStats, here.place.id, here.place.population) : null,
   )
+  const hereRows = $derived(here ? layerRows(hereStats, here.place.id) : [])
+  const hereTrends = $derived(here ? crimeTrends(hereStats, here.place.id) : [])
+  /** The layer card is up: opened from the town readout, closed by a second tap or the timer. */
+  let cardOpen = $state(false)
+  let cardTimer: ReturnType<typeof setTimeout> | undefined
+  /** How long the layer card stays up untouched — a glance, then the map is back. */
+  const LAYER_CARD_MS = 20_000
+
+  /** Open or close the layer card; opening arms the auto-close. */
+  function toggleCard(): void {
+    clearTimeout(cardTimer)
+    cardOpen = !cardOpen
+    if (cardOpen) {
+      cardTimer = setTimeout(() => {
+        cardOpen = false
+      }, LAYER_CARD_MS)
+    }
+  }
+
+  $effect(() => () => clearTimeout(cardTimer))
+
   /** The compass mini-map's rendered size — the town ring keeps its labels off it. */
   let miniSize = $state(0)
   const MINI_OFFSET_PX = 12
@@ -426,6 +454,16 @@
     {/if}
   {/snippet}
 
+  {#if cardOpen && here && hereRows.length}
+    <DriveLayerCard
+      title={placeLabel(here.place)}
+      rows={hereRows}
+      trends={hereTrends}
+      bottomPx={hudHeight}
+      onclose={toggleCard}
+    />
+  {/if}
+
   <div class="drive-hud" bind:clientHeight={hudHeight}>
     {#if van}
       <div class="drive-obd">
@@ -452,7 +490,13 @@
       </div>
     {/if}
     {#if here}
-      <div class="drive-hud-here drive-hud-here--row">{@render hereReadout(here)}</div>
+      <button
+        type="button"
+        class="drive-hud-here drive-hud-here--row"
+        disabled={!hereRows.length}
+        aria-expanded={cardOpen}
+        onclick={toggleCard}>{@render hereReadout(here)}</button
+      >
     {/if}
     <div class="drive-hud-main">
       <div class="drive-hud-speed">
@@ -465,9 +509,15 @@
           <span class="drive-wake" class:drive-wake--bad={!wake.active}>· {wakeLabel}</span>
         </span>
       </div>
-      <div class="drive-hud-here drive-hud-here--cell">
+      <button
+        type="button"
+        class="drive-hud-here drive-hud-here--cell"
+        disabled={!hereRows.length}
+        aria-expanded={cardOpen}
+        onclick={toggleCard}
+      >
         {#if here}{@render hereReadout(here)}{/if}
-      </div>
+      </button>
       {#if destination.current}
         <button
           type="button"
