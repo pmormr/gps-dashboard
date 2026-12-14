@@ -213,6 +213,9 @@ of the yearly crime history) is still planned — `plans/town-stats-plan.md`.
   - County figures run low where State Police do the patrolling (rural NY/PA/New
     England): only city + county agencies are pulled, and state-police agencies
     are not listed per county.
+  - A few city agencies carry no county ("NOT SPECIFIED" — New York's and
+    Washington's departments): `wider_regions` places them by their matched
+    town, or the metro's figure leaves the city out.
   - The transfer file is compiled by the process that pulled it: after changing
     the compile step, re-run the fetch (it makes no calls) before importing.
   - The FBI `x-ratelimit-limit: 10` header is a ~10 calls/second burst bucket,

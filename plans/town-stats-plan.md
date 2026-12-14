@@ -265,9 +265,25 @@ rung never fires — the town's county has ACS income for all but 24 towns
     Both 11 and 12 ride the `townstats` chunk and need the api.data.gov
     key (`common/datagov.py`); without one they are skipped and their rows
     left alone.
-9. [ ] **Layer card** — agreed 2026-12-10, detail not yet walked: tapping
-   the readout lists every layer of the town's chain (town / county / metro
-   / state / US) with each stat.
+9. [x] **Layer card** (2026-12-14, user approved the proposal): tapping the
+   readout opens `DriveLayerCard` above the HUD — one row per layer of the
+   town's chain (town / county / metro / state / US), columns INC / HOME /
+   VIOL / PROP / STAY holding only the figure set at that layer, the US row
+   showing the national crime rate per 100k. Under it, each crime figure's
+   2000–2025 trail as a multiple of the national rate. Closes on a tap of
+   the card, a second tap of the readout, or after 20 s.
+   - The trail is a trailing 3-year average for **every** region, not only
+     small towns as first proposed: one rule reads the same everywhere and
+     costs a city's line little. Flagged to the user.
+   - No hover/scrub on the trail: a dash glance card; the end value is
+     labelled.
+   - Found while checking it: New York's metro read 0.5× violent with the
+     city at 1.9× — the FBI lists NYPD (and DC's and Baltimore's
+     departments) with no county, so they never reached the metro. Fixed
+     in the importer (`wider_regions`); NY metro now 1.2×, DC gets a
+     county figure.
+   - Known limits: long metro names ellipsise at phone width; standard-rate
+     counties hold no lodging row, so STAY shows only at the US row there.
 
 ## Crime source spike (2026-12-10)
 

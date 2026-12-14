@@ -307,6 +307,14 @@ crawl / 13 highway, ×1.4 labels as of the 2026-07-09 retune).
   panel; places.md "Area statistics". The readout renders twice and a container query on
   `.drive-hud` picks one: under 520 px (a phone, where speed + ALT + TODAY leave the
   row no room) it is its own line above the row, otherwise the centre cell.
+  The readout is a button: a tap opens the **layer card** (`views/DriveLayerCard.svelte`)
+  above the HUD — one row per region of the town's chain (town / county / metro / state
+  / US) with the figures set *at that layer* (a blank cell shows which layer a readout
+  figure came from; the US row carries the national crime rate itself), and each crime
+  figure's trail since 2000 as a multiple of the national rate, drawn as a trailing
+  3-year average on a scale that always holds 1× (`layerRows` / `crimeTrends` /
+  `trendGeometry`). The whole card is one close button; it also closes on a second
+  readout tap or after 20 s.
   Tap-to-navigate is deferred to the navigation plan. Road
   tuning is open: `plans/drive-hud-plan.md`.
 - **Compass mini-map** (`views/DriveMiniMap.svelte`, top-left) — a north-up rose
