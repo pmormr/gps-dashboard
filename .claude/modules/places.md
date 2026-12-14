@@ -145,38 +145,83 @@ touches other sources' rows. The `place_wiki` cache is a fifth, place-shaped-but
 - **State parks**: no unified source exists (that's the commercial apps' manual
   aggregation). Punted — federal + OSM is the baseline.
 
-## Area statistics (`regions`, `region_stats`, `town_regions`)
+## Area statistics (`regions`, `region_stats`, `region_series`, `town_regions`)
 
-Income + home value for the Drive HUD's current-town readout
-(`GET /api/places/<id>/stats`); crime and the layer card are still planned
-(`plans/town-stats-plan.md`). US only.
+The "vibe" figures behind the Drive HUD's current-town readout
+(`GET /api/places/<id>/stats`): income, home value, crime, lodging per diem and
+a college-town flag. US only. The tap-open layer card (and with it any display
+of the yearly crime history) is still planned — `plans/town-stats-plan.md`.
 
 - **Stats belong to regions, not towns.** A region is a Census unit keyed by
-  `api.db.region_id()` (`place:0844320`, `county:08065`, `metro:19740`,
-  `state:08`, `us`). `town_regions` maps a GeoNames id (`places.source_id` —
-  never `places.id`, the slice is full-replaced) to its starting region; a read
-  walks `parent_id` upward (`region_chain`) until a metric has a value and reports
-  the region it resolved at. Source preference per metric is
-  `REGION_METRIC_SOURCES` (home value: Zillow, then ACS).
+  `api.db.region_id()` (`place:0844320`, `cousub:3402320230`, `county:08065`,
+  `metro:19740`, `state:08`, `us`). `town_regions` maps a GeoNames id
+  (`places.source_id` — never `places.id`, the slice is full-replaced) to its
+  starting region; a read walks `parent_id` upward (`region_chain`) until a
+  metric has a value and reports the region it resolved at. Sources per metric
+  are `REGION_METRIC_SOURCES` (home value: Zillow, then ACS). `region_stats` is
+  the current figure per region × metric × source; `region_series` is the
+  yearly history (crime only).
 - **`parent_id` is a link, not a level order** — a New York borough is a county
   whose parent is a place (`PLACE_OVER_COUNTIES` in the importer). **`metro_id` is
   a side link, never a parent**: a metro spans states, so it is context for the
   layer list and never a fallback.
-- **Importer** `tools/import_town_stats.py`: ACS 5-year table-based summary files
-  (B19013 income, B25077 home value — keyless bulk `.dat`), the Census Gazetteer
-  place + county files, the CBSA delineation xlsx (read by a stdlib parser), and
-  Zillow ZHVI all-homes city/county/metro/state CSVs (latest month only). Town →
-  Census place is name + state, nearest, inside a cut scaled to the place's area
-  (a sprawling city's internal point sits far from the GeoNames point); ~91% of
-  US towns match, the rest start at their county. Townships (NJ/CT/MI…) are
-  county subdivisions, not places — they read county figures.
-- **Traps.** The Census JSON API needs a key — eliminated; use the bulk files.
-  The Census site answers a missing file with a **200** HTML "Request Rejected"
-  page: `updater.fetch` probes the ACS vintage by the file's first bytes, and the
-  importer refuses to write when any source parses to nothing. The towns' state
-  + county codes come from GeoNames details (`admin1Code`/`admin2Code`) — a
-  GeoNames slice imported before those keys existed yields no towns.
-- **Sync:** the `townstats` updater chunk (~150 MB), **after** `geonames`.
+- **Each source owns its rows.** An importer replaces only the `source` values
+  it built (`acs`, `zillow`, `gsa`, `scorecard`, `fbi`), so the two importers and
+  an optional source that was skipped never wipe one another.
+- **Town stats** — `tools/import_town_stats.py`: ACS 5-year table-based summary
+  files (B19013 income, B25077 home value — keyless bulk `.dat`), the Census
+  Gazetteer place / county-subdivision / county files, the CBSA delineation xlsx
+  (read by a stdlib parser) and Zillow ZHVI all-homes city/county/metro/state
+  CSVs (latest month only). Town → Census place is name + state, nearest, inside
+  a cut scaled to the place's area (a sprawling city's internal point sits far
+  from the GeoNames point). A town that is no Census place (NJ/PA/MI townships,
+  New England towns) is matched to the *active* county subdivision of its own
+  county (`cousub`); the rest start at their county. Two optional keyed sources
+  ride the same run: GSA lodging per diem (twelve `lodging_mNN` metrics per rate
+  area's counties, the standard rate on `us`) and College Scorecard enrolment
+  (`students`, pooled onto each school's town; a campus-only mailing city hands
+  its students to the biggest town within 5 km).
+- **Crime** — the FBI publishes per law-enforcement *agency*, not per area.
+  `tools/fetch_fbi_crime.py` walks the Crime Data Explorer API (no bulk endpoint:
+  one call per agency per offense, ~30k calls, any year range per call) into a
+  resumable cache and compiles a transfer file; `tools/import_fbi_crime.py` maps
+  a city agency onto the town it is named for (county-confirmed, else by
+  distance), pools every city + county agency of a county into the county figure,
+  and counties into metros and states. A region's figure is its newest three
+  years pooled, offenses per 100k a year; the HUD shows it as a multiple of the
+  national rate. A region serving under `MIN_POPULATION` residents gets no row
+  and reads its parent's — a rate per resident is meaningless where almost
+  nobody lives.
+- **Traps.**
+  - The Census JSON API needs a key — eliminated; use the bulk files. The Census
+    site answers a missing file with a **200** HTML "Request Rejected" page:
+    `updater.fetch` probes the ACS vintage by the file's first bytes, and the
+    importer refuses to write when any source parses to nothing.
+  - The towns' state + county codes come from GeoNames details
+    (`admin1Code`/`admin2Code`) — a GeoNames slice imported before those keys
+    existed yields no towns.
+  - **The FBI API has no "did not report" marker** — an unreported month is a
+    zero, so a department that skipped a year reads as crime-free (New York in
+    2021). The fetch cache keeps monthly counts and `reporting_gaps` drops the
+    years that read as gaps; a cache record without months is useless for that
+    (`RECORD_VERSION`).
+  - The transfer file is compiled by the process that pulled it: after changing
+    the compile step, re-run the fetch (it makes no calls) before importing.
+  - The FBI `x-ratelimit-limit: 10` header is a ~10 calls/second burst bucket,
+    not an hourly quota.
+  - Per-resident rates mislead in small-resident retail towns (property crime in
+    Tukwila, Emeryville) and the college flag counts a mostly-online school's
+    whole enrolment at its campus (Manchester NH, Lynchburg VA).
+- **Key:** GSA, College Scorecard and the FBI all take the one api.data.gov key
+  — `common/datagov.py` resolves it from `--api-key`, `$DATA_GOV_API_KEY`, or
+  `/etc/default/gps-datagov` on the Pi (`root:pmorgan 640`, hand-maintained).
+  Without a key the town-stats run skips its two keyed sources and leaves their
+  rows alone.
+- **Sync:** two updater chunks, both Pi-run from the Data tab — `townstats`
+  (~150 MB, **after** `geonames`) and `crime` (**after** `townstats`; the first
+  run is the full ~30k-call walk, later runs ask each agency only for the years
+  it lacks plus its newest year again). The crime cache lives in
+  `staging/crime/cache`, so a cancelled run resumes.
 
 ## Wikipedia cache (`place_wiki`)
 

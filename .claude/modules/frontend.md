@@ -298,10 +298,13 @@ crawl / 13 highway, ×1.4 labels as of the 2026-07-09 retune).
   grey and population-less — "Name, ST"
   (`placeLabel`: the importer's admin1 *name* → postal code via a static US/CA map in
   `compass.ts`; `/api/places/nearby` surfaces `region`/`country` from the row's details) +
-  tier-coloured population, then the town's **area stats** (`lib/townStats.ts`:
-  `INC $87k · HOME $942k` from one `/api/places/<id>/stats` read per town change; a
-  wider region's figure is dim with a `~`; `townStats` pref in the Drive HUD panel —
-  places.md "Area statistics"). The readout renders twice and a container query on
+  tier-coloured population, then the town's **area stats** (`lib/townStats.ts`, one
+  `/api/places/<id>/stats` read per town change): `INC $87k · HOME $942k`, then a
+  second, wrapping line `VIOL 0.9× · PROP 1.8× · STAY $125` — crime as a multiple of
+  the national rate, lodging as this month's federal per diem — and a cap beside the
+  name of a college town. A wider region's figure is dim with a `~`; a crime cell that
+  could only show the national figure is left out. `townStats` pref in the Drive HUD
+  panel; places.md "Area statistics". The readout renders twice and a container query on
   `.drive-hud` picks one: under 520 px (a phone, where speed + ALT + TODAY leave the
   row no room) it is its own line above the row, otherwise the centre cell.
   Tap-to-navigate is deferred to the navigation plan. Road
