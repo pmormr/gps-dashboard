@@ -201,10 +201,18 @@ of the yearly crime history) is still planned — `plans/town-stats-plan.md`.
     (`admin1Code`/`admin2Code`) — a GeoNames slice imported before those keys
     existed yields no towns.
   - **The FBI API has no "did not report" marker** — an unreported month is a
-    zero, so a department that skipped a year reads as crime-free (New York in
-    2021). The fetch cache keeps monthly counts and `reporting_gaps` drops the
-    years that read as gaps; a cache record without months is useless for that
-    (`RECORD_VERSION`).
+    zero with the population still listed, so a department that skipped a year
+    reads as crime-free (New York in 2021). The fetch cache keeps monthly counts
+    (`RECORD_VERSION`; year totals cannot show a department that stopped filing
+    in August) and `agency_totals` drops the years that read as gaps. **Zero
+    months alone are not a gap**: New York filed quarterly for a decade — eight
+    empty months around sound totals — so a year is partial only when its total
+    is short as well. The importer's `believable_years` then drops a *region's*
+    years in which its main department is missing (the pool is whoever else
+    reported).
+  - County figures run low where State Police do the patrolling (rural NY/PA/New
+    England): only city + county agencies are pulled, and state-police agencies
+    are not listed per county.
   - The transfer file is compiled by the process that pulled it: after changing
     the compile step, re-run the fetch (it makes no calls) before importing.
   - The FBI `x-ratelimit-limit: 10` header is a ~10 calls/second burst bucket,

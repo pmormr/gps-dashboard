@@ -182,9 +182,9 @@ rung never fires — the town's county has ACS income for all but 24 towns
    - [ ] **Deploy**: push, then on the Pi run `townstats` (townships, per
      diem, colleges) and then `crime` (needs WAN; the first crime run pulls
      the full history, ≈30k calls / ~100 min / several hundred MB — or
-     copy the laptop's `~/.cache/gps-dashboard/fbi-cde/calls.jsonl` +
-     `agencies/` into the Pi's `staging/crime/cache/` first and the run
-     makes no calls).
+     copy the laptop's `~/.cache/gps-dashboard/fbi-cde/calls.jsonl` (52
+     MB, the version-2 cache) + `agencies/` into the Pi's
+     `staging/crime/cache/` first and the run makes no calls).
    - [x] **History since 2000** (2026-12-13, user): the pull keeps every
      complete year per agency (`calls.jsonl`, one merged record per agency ×
      offense) and on a later run asks only for years it has not fetched
@@ -193,27 +193,51 @@ rung never fires — the town's county has ACS income for all but 24 towns
      year to `region_series`; `/stats` returns it as `history` (headline
      region + national). One call returns any range, so history costs bytes
      (≈23 KB a call for 26 years vs 3 KB for three), not calls. **National
-     history pull finished 2026-12-13** (29,590 calls, ~100 min, 15 MB
-     transfer file, 496k yearly rows) and its check found the gap problem
-     below. No UI for the history yet: it belongs on the layer card
-     (item 9).
-   - [ ] **Reporting gaps** (2026-12-13, found by the history check): the
+     history pull finished 2026-12-13** and its check found the gap
+     problem below. No UI for the history yet: it belongs on the layer
+     card (item 9).
+   - [x] **Reporting gaps** (2026-12-14, found by the history check): the
      API has no "did not report" marker — an unreported month is a zero
      with the full population still listed, so New York and Modesto read
-     ~0 for 2021 (the NIBRS switch) and Oakwood GA read 144,000 per 100k
-     for 2016 (a mis-keyed count). Year totals cannot tell a department
-     that stopped filing in August from a quiet year, so the cache now
-     keeps the twelve monthly counts (`RECORD_VERSION` 2 — the first
-     history cache was year totals and had to be pulled once more) and
-     `reporting_gaps` drops a year when a month sits under a tenth of the
-     year's median month (median ≥ 10), when its rate is 4× off the median
-     of the years within three of it (those averaging ≥ 40 offenses), or
-     when it is under 1/40 of the national rate where that rate expects
-     ≥ 40 offenses. A gap in either offense drops the year for both.
-     Alabama + Arizona sample: ~2% of agency-years dropped, a third of
-     them 2019–2021. **Open:** the monthly pull is running on the laptop;
-     recompile (the pulling process predates the filter), import to the
-     scratch DB and re-validate nationally before deploying.
+     ~0 for 2021 (the NIBRS switch) and Hidalgo County NM read 34,800 per
+     100k for 2015 (a mis-keyed count). Year totals cannot tell a
+     department that stopped filing in August from a quiet year, so the
+     cache keeps the twelve monthly counts (`RECORD_VERSION` 2 — the first
+     history cache was year totals and was pulled once more, 29,590 calls,
+     52 MB cache, 12.5 MB transfer file). `agency_totals` drops a year for
+     both offenses when either one is
+     - **partial** — it has months under a tenth of its typical month *and*
+       its rate is under 0.75× the median of the years within three of it
+       (no such years: more than two such months). **Eliminated:** judging
+       by the months alone — New York filed quarterly 2002–2012 and lost
+       eleven sound years; and scaling a year up from its filed months,
+       for the same reason;
+     - **off** — 4× under or over the years around it (it or they at ≥ 40
+       offenses; a stranded year is compared with all the others), or
+       under 1/40 of the national rate where that expects ≥ 40 offenses.
+
+     The importer's `believable_years` handles the region-level half: a
+     year in which the department that carries a region is missing
+     (Elmira NY without its city department, Otsego County NY on its
+     sheriff alone) covers under half the residents of the years around
+     it, or reads 4× off them, and is dropped from the series and the
+     pooled figure.
+     **National check (2026-12-14):** 2.5% of agency-years dropped, spread
+     evenly over the years; 14,255 of 14,795 agencies usable; 92.6% of
+     city agencies map to a town (88.0% before townships); 20.3k current
+     + 481k yearly rows. Towns with their own figure: 91% at 100k+, 68%
+     at 10k–100k, 28% at 1k–10k. Place multiples unchanged (violent median
+     0.54×, max 7.1× Highland Park MI; property median 0.72×, max 12×
+     West Milwaukee). Year-to-year changes over 3×: property 1.19% →
+     0.53% of year pairs, zero-crime property years 488 → 3; what is left
+     is towns of a few thousand whose counts are single digits. New York
+     keeps 25 of 26 years (2021 dropped).
+     **Known limits:** Chicago reads 2.5× in 2020 and 1.3× in 2025 — that
+     is what the FBI holds since its NIBRS switch, twelve months filed.
+     County figures run low where State Police patrol (rural NY/PA/New
+     England): only city + county agencies are pulled, and state-police
+     agencies are not listed per county. A small town's yearly series is
+     noisy — the layer card should draw a rolling three-year figure.
 10. [x] **Townships + New England towns** (2026-12-13, user: "fix the
     gap"): a `cousub` region kind — a town that is no Census place is
     matched to the *active* county subdivision of its own county
