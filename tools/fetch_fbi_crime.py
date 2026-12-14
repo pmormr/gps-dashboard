@@ -86,7 +86,7 @@ GAP_MIN_TYPICAL = 40.0
 #: only when the national rate would mean :data:`GAP_MIN_EXPECTED` offenses
 #: there, so it reaches the agencies with no neighbouring years to compare.
 GAP_NATIONAL_FRACTION = 0.025
-GAP_MIN_EXPECTED = 80.0
+GAP_MIN_EXPECTED = 40.0
 
 #: The API's burst bucket is ~10 calls a second; stay well under it.
 MIN_INTERVAL_S = 0.2

@@ -180,14 +180,14 @@ def test_reporting_gaps_flags_a_crime_free_year_with_nothing_to_compare() -> Non
     years = {'2021': [[0] * 12, 19_000], '2022': [[0] * 11 + [3], 19_000]}
     assert reporting_gaps(years, us) == {'2021', '2022'}
     # The same zeros prove nothing where the national rate expects few offenses.
-    assert reporting_gaps({'2021': [[0] * 12, 4000]}, us) == set()
-    assert reporting_gaps(years, {'2021': 300.0, '2022': 300.0}) == set()
+    assert reporting_gaps({'2021': [[0] * 12, 2000]}, us) == set()
+    assert reporting_gaps(years, {'2021': 150.0, '2022': 150.0}) == set()
 
 
 def test_reporting_gaps_leaves_small_counts_and_real_change_alone() -> None:
     quiet = _steady(1, range(2015, 2026), population=3000)
     quiet['2020'] = [[0] * 12, 3000]
-    assert reporting_gaps(quiet, {'2020': 1500.0}) == set()
+    assert reporting_gaps(quiet, {'2020': 300.0}) == set()
     # Halving over a few years, and a jurisdiction that tripled, are not gaps.
     falling = {str(2015 + i): [[round(60 * 0.85**i)] * 12, 50_000] for i in range(10)}
     assert reporting_gaps(falling, {}) == set()
