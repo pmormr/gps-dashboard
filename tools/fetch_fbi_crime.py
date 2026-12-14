@@ -6,7 +6,10 @@ yearly history. The FBI publishes per *law-enforcement agency*, not per
 area, so this tool only collects: one row per city or county agency with its
 offense count and served population for every complete year since
 :data:`START_YEAR`, and where it is — mapping agencies onto regions is the
-importer's job.
+importer's job. "Complete" is judged here, because the API reports a month
+nobody filed as a zero: the cache keeps the monthly counts and
+:func:`reporting_gaps` leaves the years that read as missing reports out of
+the transfer file.
 
 The API (``https://api.usa.gov/crime/fbi/cde/``, an api.data.gov key) has no
 bulk endpoint: one call lists a state's agencies, then one call per agency
@@ -33,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import statistics
 import sys
 import threading
 import time
@@ -58,12 +62,31 @@ OFFENSES: tuple[str, ...] = ('violent-crime', 'property-crime')
 AGENCY_TYPES: frozenset[str] = frozenset({'City', 'County'})
 #: First calendar year pulled — how far back the region tier's history goes.
 START_YEAR = 2000
+#: Shape of a ``calls.jsonl`` record; bump it when the reduced fields change.
+RECORD_VERSION = 2
 STATES: tuple[str, ...] = (
     'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'DC', 'FL', 'GA', 'HI', 'ID', 'IL', 'IN',
     'IA', 'KS', 'KY', 'LA', 'ME', 'MD', 'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH',
     'NJ', 'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI', 'SC', 'SD', 'TN', 'TX', 'UT',
     'VT', 'VA', 'WA', 'WV', 'WI', 'WY',
 )  # fmt: skip
+
+#: A year is a reporting gap when one of its months falls under this fraction
+#: of its median month — judged only once the median month reaches
+#: :data:`GAP_MONTH_MEDIAN`, below which a zero month is ordinary.
+GAP_MONTH_FRACTION = 0.1
+GAP_MONTH_MEDIAN = 10.0
+#: ... or when its rate is this many times under or over the median of the
+#: years within :data:`GAP_NEIGHBOUR_YEARS` of it — judged only when those
+#: neighbours' median count reaches :data:`GAP_MIN_TYPICAL`.
+GAP_RATIO = 4.0
+GAP_NEIGHBOUR_YEARS = 3
+GAP_MIN_TYPICAL = 40.0
+#: ... or when its rate is under this fraction of the national one — judged
+#: only when the national rate would mean :data:`GAP_MIN_EXPECTED` offenses
+#: there, so it reaches the agencies with no neighbouring years to compare.
+GAP_NATIONAL_FRACTION = 0.025
+GAP_MIN_EXPECTED = 80.0
 
 #: The API's burst bucket is ~10 calls a second; stay well under it.
 MIN_INTERVAL_S = 0.2
@@ -148,9 +171,9 @@ def parse_agencies(payload: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 def _by_year(series: Mapping[str, Any] | None, years: Sequence[int]) -> dict[int, list[float]]:
-    """Group a ``MM-YYYY`` → value series' non-null values by calendar year."""
+    """Group a ``MM-YYYY`` → value series' non-null values by calendar year, in month order."""
     grouped: dict[int, list[float]] = {year: [] for year in years}
-    for month, value in (series or {}).items():
+    for month, value in sorted((series or {}).items(), key=lambda item: item[0][:2]):
         year = int(month[-4:]) if month[-4:].isdigit() else 0
         if year in grouped and isinstance(value, int | float):
             grouped[year].append(float(value))
@@ -162,9 +185,11 @@ def reduce_offense(
 ) -> dict[str, Any]:
     """Boil one ``summarized/agency`` response down to per-year totals.
 
-    A year is kept only when the agency reported all twelve months and has a
-    population for it — a partial year would understate the rate. The
-    national rate rides in every response and is reduced the same way.
+    A year is kept only when the agency has a count for all twelve months and
+    a population — and it is kept month by month, because the API has no "did
+    not report" marker: an unreported month reads as a zero, which only the
+    monthly shape can tell from a quiet one (:func:`reporting_gaps`). The
+    national rate rides in every response and is reduced to a yearly figure.
 
     Args:
         payload: The API response.
@@ -172,9 +197,9 @@ def reduce_offense(
         years: The calendar years the call asked for.
 
     Returns:
-        ``{'years': {year: [offenses, population]}, 'us': {year: rate}}`` with
-        string year keys (it is stored as JSON); ``us`` is the national
-        offenses per 100k for each complete year.
+        ``{'years': {year: [monthly offenses, population]}, 'us': {year:
+        rate}}`` with string year keys (it is stored as JSON); ``us`` is the
+        national offenses per 100k for each complete year.
     """
     offenses = payload.get('offenses') or {}
     actuals = _by_year((offenses.get('actuals') or {}).get(f'{agency_name} Offenses'), years)
@@ -184,12 +209,53 @@ def reduce_offense(
     us = _by_year((offenses.get('rates') or {}).get(f'{US_NAME} Offenses'), years)
     return {
         'years': {
-            str(year): [sum(actuals[year]), population[year][0]]
+            str(year): [[round(count) for count in actuals[year]], round(population[year][0])]
             for year in years
             if len(actuals[year]) == 12 and population[year] and population[year][0] > 0
         },
         'us': {str(year): sum(us[year]) for year in years if len(us[year]) == 12},
     }
+
+
+def reporting_gaps(years: Mapping[str, Sequence[Any]], us: Mapping[str, float]) -> set[str]:
+    """The years of one agency × offense that read as missing reports, not as crime.
+
+    The API fills an unreported month with a zero and has no flag for it, so a
+    department that skipped a year (many did in 2021, the switch to NIBRS)
+    shows a crime-free year. Three shapes give a gap away: a month far below
+    the rest of its own year, a year far off the years around it (which also
+    catches a mis-keyed count), and a year at next to nothing of the national
+    rate. Small counts prove nothing either way and are left alone.
+
+    Args:
+        years: Year → ``[monthly offenses, population]`` (a record's ``years``).
+        us: Year → the national offenses per 100k (a record's ``us``).
+
+    Returns:
+        The years to leave out.
+    """
+    gaps: set[str] = set()
+    for year, (months, population) in years.items():
+        typical_month = statistics.median(months)
+        expected = population * us.get(year, 0.0) / 100_000
+        if (
+            typical_month >= GAP_MONTH_MEDIAN and min(months) < typical_month * GAP_MONTH_FRACTION
+        ) or (expected >= GAP_MIN_EXPECTED and sum(months) < expected * GAP_NATIONAL_FRACTION):
+            gaps.add(year)
+    whole = {int(y): (sum(m), pop) for y, (m, pop) in years.items() if y not in gaps and pop > 0}
+    for this, (count, population) in whole.items():
+        near = [
+            whole[other]
+            for other in whole
+            if other != this and abs(other - this) <= GAP_NEIGHBOUR_YEARS
+        ]
+        if len(near) < 2 or statistics.median(c for c, _ in near) < GAP_MIN_TYPICAL:
+            continue
+        typical_rate = statistics.median(c / p for c, p in near)
+        rate = count / population
+        if rate * GAP_RATIO < typical_rate or rate > typical_rate * GAP_RATIO:
+            gaps.add(str(this))
+    return gaps
 
 
 def needed_window(record: Mapping[str, Any] | None, years: Sequence[int]) -> tuple[int, int] | None:
@@ -233,7 +299,8 @@ def merge_record(
         window: The ``(first, last)`` years the new call asked for.
 
     Returns:
-        The merged record: ``ori``, ``offense``, ``from``, ``to``, ``years``, ``us``.
+        The merged record: ``v``, ``ori``, ``offense``, ``from``, ``to``,
+        ``years``, ``us``.
     """
     lo, hi = window
 
@@ -244,6 +311,7 @@ def merge_record(
     merged_years = {**keep((old or {}).get('years') or {}), **reduced['years']}
     merged_us = {**keep((old or {}).get('us') or {}), **reduced['us']}
     return {
+        'v': RECORD_VERSION,
         'ori': ori,
         'offense': offense,
         'from': min(lo, int(old['from'])) if old else lo,
@@ -269,21 +337,32 @@ def compile_output(
         ``{'years', 'generated_at', 'us', 'agencies'}`` — ``years`` is
         ``[first, last]``; ``us`` is offense → year → national rate per 100k;
         each agency carries offense → year → ``[offenses, population]`` for
-        its complete years. Agencies with no complete year are left out.
+        its complete years. A year that is a :func:`reporting_gaps` gap for
+        either offense is dropped for both (a department that did not report
+        its thefts did not report its assaults), and agencies left with no
+        year are left out.
     """
     wanted = {str(year) for year in years}
     us: dict[str, dict[str, float]] = {}
     rows: list[dict[str, Any]] = []
     for agency in agencies:
+        records = {offense: done.get((agency['ori'], offense)) for offense in OFFENSES}
+        gaps: set[str] = set()
+        for record in records.values():
+            if record is not None:
+                gaps |= reporting_gaps(record.get('years') or {}, record.get('us') or {})
         offenses: dict[str, dict[str, list[float]]] = {}
-        for offense in OFFENSES:
-            record = done.get((agency['ori'], offense))
+        for offense, record in records.items():
             if record is None:
                 continue
             national = {y: v for y, v in (record.get('us') or {}).items() if y in wanted}
             if len(national) > len(us.get(offense, {})):
                 us[offense] = national
-            complete = {y: v for y, v in (record.get('years') or {}).items() if y in wanted}
+            complete = {
+                y: [sum(months), population]
+                for y, (months, population) in (record.get('years') or {}).items()
+                if y in wanted and y not in gaps
+            }
             if complete:
                 offenses[offense] = complete
         if offenses:
@@ -342,7 +421,9 @@ def load_progress(path: Path) -> dict[tuple[str, str], dict[str, Any]]:
     """Read the records already on disk.
 
     Each landed call appends its merged record, so the last line for an
-    agency × offense is the current one.
+    agency × offense is the current one. Records of another
+    :data:`RECORD_VERSION` are ignored, which makes the next run fetch them
+    again in the current shape.
 
     Args:
         path: The ``calls.jsonl`` file (missing = nothing done).
@@ -358,7 +439,8 @@ def load_progress(path: Path) -> dict[tuple[str, str], dict[str, Any]]:
     for line in lines:
         try:
             record = json.loads(line)
-            done[(record['ori'], record['offense'])] = record
+            if record.get('v') == RECORD_VERSION:
+                done[(record['ori'], record['offense'])] = record
         except (ValueError, KeyError, TypeError):
             continue  # a torn last line from a killed run
     return done

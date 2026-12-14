@@ -16,6 +16,7 @@ import pytest
 
 from common.datagov import KEY_NAME, find_api_key, resolve_api_key
 from tools.fetch_fbi_crime import (
+    RECORD_VERSION,
     START_YEAR,
     compile_output,
     load_progress,
@@ -23,6 +24,7 @@ from tools.fetch_fbi_crime import (
     needed_window,
     parse_agencies,
     reduce_offense,
+    reporting_gaps,
     year_span,
 )
 
@@ -120,7 +122,11 @@ def test_reduce_offense_keeps_each_complete_year() -> None:
     actuals = {**_months(2023, 1), **_months(2024, 2), **_months(2025, 3)}
     population = {**_months(2023, 6500), **_months(2024, 6600), **_months(2025, 6700)}
     reduced = reduce_offense(_payload(actuals, population), 'Powell Police Department', YEARS)
-    assert reduced['years'] == {'2023': [12, 6500], '2024': [24, 6600], '2025': [36, 6700]}
+    assert reduced['years'] == {
+        '2023': [[1] * 12, 6500],
+        '2024': [[2] * 12, 6600],
+        '2025': [[3] * 12, 6700],
+    }
     assert reduced['us'] == {
         '2023': pytest.approx(360.0),
         '2024': pytest.approx(372.0),
@@ -136,7 +142,7 @@ def test_reduce_offense_skips_partial_and_unpopulated_years() -> None:
     }
     population = {**_months(2023, 6500), **_months(2024, 6600), **_months(2025, 6700)}
     reduced = reduce_offense(_payload(actuals, population), 'Powell Police Department', YEARS)
-    assert reduced['years'] == {'2023': [12, 6500]}
+    assert reduced['years'] == {'2023': [[1] * 12, 6500]}
     # A complete year with no population cannot make a rate.
     no_pop = reduce_offense(
         _payload(_months(2023, 1), _months(2023, 0)), 'Powell Police Department', YEARS
@@ -147,6 +153,46 @@ def test_reduce_offense_skips_partial_and_unpopulated_years() -> None:
 def test_reduce_offense_unknown_agency_is_empty() -> None:
     reduced = reduce_offense(_payload(_months(2023, 1), _months(2023, 6500)), 'Elsewhere PD', YEARS)
     assert reduced['years'] == {} and reduced['us']
+
+
+def _steady(count: int, years: range, population: int = 50_000) -> dict[str, list[Any]]:
+    """A record's ``years`` with ``count`` offenses every month of ``years``."""
+    return {str(year): [[count] * 12, population] for year in years}
+
+
+def test_reporting_gaps_flags_a_year_with_unreported_months() -> None:
+    years = _steady(40, range(2018, 2024))
+    years['2021'] = [[40, 38, 41, 0, 0, 0, 0, 0, 0, 0, 0, 0][::-1], 50_000]
+    years['2022'] = [[40] * 11 + [2], 50_000]
+    assert reporting_gaps(years, {}) == {'2021', '2022'}
+
+
+def test_reporting_gaps_flags_a_year_far_off_its_neighbours() -> None:
+    years = _steady(40, range(2015, 2026))
+    years['2019'] = [[0] * 12, 50_000]  # skipped the year: every month a zero
+    years['2021'] = [[1, 0, 2, 1, 0, 1, 1, 0, 2, 1, 0, 1], 50_000]  # a trickle
+    years['2023'] = [[400] * 12, 50_000]  # a mis-keyed count
+    assert reporting_gaps(years, {}) == {'2019', '2021', '2023'}
+
+
+def test_reporting_gaps_flags_a_crime_free_year_with_nothing_to_compare() -> None:
+    us = {'2021': 1500.0, '2022': 1500.0}
+    years = {'2021': [[0] * 12, 19_000], '2022': [[0] * 11 + [3], 19_000]}
+    assert reporting_gaps(years, us) == {'2021', '2022'}
+    # The same zeros prove nothing where the national rate expects few offenses.
+    assert reporting_gaps({'2021': [[0] * 12, 4000]}, us) == set()
+    assert reporting_gaps(years, {'2021': 300.0, '2022': 300.0}) == set()
+
+
+def test_reporting_gaps_leaves_small_counts_and_real_change_alone() -> None:
+    quiet = _steady(1, range(2015, 2026), population=3000)
+    quiet['2020'] = [[0] * 12, 3000]
+    assert reporting_gaps(quiet, {'2020': 1500.0}) == set()
+    # Halving over a few years, and a jurisdiction that tripled, are not gaps.
+    falling = {str(2015 + i): [[round(60 * 0.85**i)] * 12, 50_000] for i in range(10)}
+    assert reporting_gaps(falling, {}) == set()
+    grown = {**_steady(20, range(2015, 2020), 20_000), **_steady(60, range(2020, 2026), 60_000)}
+    assert reporting_gaps(grown, {}) == set()
 
 
 def test_needed_window_asks_only_for_what_is_missing() -> None:
@@ -176,13 +222,23 @@ def test_merge_record_replaces_the_asked_years_and_keeps_the_rest() -> None:
     assert merged['us'] == {'2023': 360.0, '2024': 370.0, '2025': 348.0}
     first = merge_record(None, fresh, 'A', 'violent-crime', (2024, 2025))
     assert (first['from'], first['to'], first['ori']) == (2024, 2025, 'A')
+    assert first['v'] == RECORD_VERSION
 
 
 def test_load_progress_takes_the_last_record_and_survives_a_torn_line(tmp_path: Path) -> None:
     path = tmp_path / 'calls.jsonl'
-    early = {'ori': 'A', 'offense': 'violent-crime', 'from': 2023, 'to': 2024, 'years': {}}
-    late = {**early, 'to': 2025, 'years': {'2025': [1, 2]}}
-    path.write_text(json.dumps(early) + '\n' + json.dumps(late) + '\n{"ori": "B", "off')
+    early = {
+        'v': RECORD_VERSION,
+        'ori': 'A',
+        'offense': 'violent-crime',
+        'from': 2023,
+        'to': 2024,
+        'years': {},
+    }
+    late = {**early, 'to': 2025, 'years': {'2025': [[1] * 12, 2]}}
+    stale = {**late, 'v': RECORD_VERSION - 1, 'offense': 'property-crime'}
+    lines = [json.dumps(early), json.dumps(late), json.dumps(stale), '{"ori": "B", "off']
+    path.write_text('\n'.join(lines))
     assert load_progress(path) == {('A', 'violent-crime'): late}
     assert load_progress(tmp_path / 'absent.jsonl') == {}
 
@@ -195,7 +251,11 @@ def test_compile_output_keeps_agencies_with_a_complete_year() -> None:
     ]
     done: dict[tuple[str, str], dict[str, Any]] = {
         ('A', 'violent-crime'): {
-            'years': {'2019': [9, 900], '2024': [2, 1000], '2025': [4, 1000]},
+            'years': {
+                '2019': [[9] + [0] * 11, 900],
+                '2024': [[0] * 10 + [1, 1], 1000],
+                '2025': [[1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0], 1000],
+            },
             'us': {'2024': 363.0, '2025': 330.0},
         },
         ('A', 'property-crime'): {'years': {}, 'us': {'2025': 1552.0}},
@@ -211,3 +271,19 @@ def test_compile_output_keeps_agencies_with_a_complete_year() -> None:
     assert row['ori'] == 'A'
     # 2019 is on disk but outside the wanted span.
     assert row['offenses'] == {'violent-crime': {'2024': [2, 1000], '2025': [4, 1000]}}
+
+
+def test_compile_output_drops_a_gap_year_for_both_offenses() -> None:
+    agencies = [{'ori': 'A', 'name': 'A PD', 'type': 'City', 'state': 'WY', 'counties': 'X'}]
+    violent = _steady(1, range(2020, 2026))
+    property_ = _steady(50, range(2020, 2026))
+    property_['2021'] = [[0] * 12, 50_000]
+    done: dict[tuple[str, str], dict[str, Any]] = {
+        ('A', 'violent-crime'): {'years': violent, 'us': {}},
+        ('A', 'property-crime'): {'years': property_, 'us': {}},
+    }
+    (row,) = compile_output(agencies, done, list(range(2020, 2026)))['agencies']
+    kept = ['2020', '2022', '2023', '2024', '2025']
+    assert list(row['offenses']['violent-crime']) == kept
+    assert list(row['offenses']['property-crime']) == kept
+    assert row['offenses']['property-crime']['2022'] == [600, 50_000]
