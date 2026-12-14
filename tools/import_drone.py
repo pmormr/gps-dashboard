@@ -29,12 +29,12 @@ server dedups on the same natural key, so it is idempotent without ``--increment
 Examples::
 
     # Home sync: Pi extracts on the NAS in a container, writes its local DB
-    uv run tools/import_drone.py --ssh rex-nas --remote-dir /volume2/misc/Drone
+    uv run tools/import_drone.py --ssh rex-nas --remote-dir /volume1/drone
 
     # Laptop manual path: scan an attached card, POST flights to the Pi over the LAN
     uv run tools/import_drone.py --source /Volumes/DJI_SD --api http://192.168.42.178
 
-    uv run tools/import_drone.py --ssh rex-nas --remote-dir /volume2/misc/Drone \\
+    uv run tools/import_drone.py --ssh rex-nas --remote-dir /volume1/drone \\
         --limit 2 --dry-run        # discover + extract, no write
 """
 
