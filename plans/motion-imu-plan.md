@@ -82,8 +82,26 @@ Scope change on resume: the node may also carry an **SHT45**, a **BMP388**, and 
       the chip frame — the magnetometer Z flip is confirmed; the X/Y directions and the
       Y flip still need a hands-on orientation check, and hard-iron calibration is open.
 - [x] **W3 — Firmware location.** `firmware/` in this repo (follows from W2).
-- [ ] **W4 — Stream shape.** One `sensors/<node>/<type>` stream + table per sensor
-      (`imu`, `sht45`, `bmp388`, `geiger`) vs a combined node payload.
+- [x] **W4 — Stream shape.** **One stream + table per chip**, node `rear`:
+      `sensors/rear/{sht45,bmp388,geiger}` (`imu` joins later). Landed locally
+      2026-12-15, **not yet flashed or deployed**: tables + spec entries, ingest
+      enrichers (sht45 reuses the bme680 humidity derivation; geiger sends
+      `counts` + `window_s` and ingest derives `cpm` / `usv_h`,
+      `common/radiation.py`), frontend section labels, and
+      `firmware/rear-sensors.yaml`. The firmware compiles against placeholder
+      secrets; its MQTT publish path has not run against a broker.
+- [x] **Permanent wiring (2026-12-15).** In a prototype case: I2C chain on D4/D5
+      (GPIO6/7); Geiger pulse on **D3 (GPIO5)** — not D1 as first planned, found by a
+      pin scan. The module's ~0.7 V low level registers cleanly on the C3. Five-minute
+      background count: 107 pulses = 21 cpm. Free for a later SPI move: D1, D2, D8–D10.
+- [ ] **W8 — Flash + deploy the rear node.** Needs `firmware/secrets.yaml` on the dev
+      machine (absent 2026-12-15), then a USB flash, a `git push all main` for the
+      schema, and an end-to-end check that rows land. Fold into sensors.md / CLAUDE.md
+      only once live.
+- [ ] **W9 — Node-level status (flagged, not discussed).** An MQTT client has one
+      will, so a multi-stream ESPHome node can mark only one stream offline; the rest
+      go online-but-stale. Options: accept it, or teach the taxonomy a node-level
+      status topic that ingest fans out to every stream of the node.
 - [ ] **W5 — Bring-up order.** Phase 0/1 sequencing across the IMU and the add-on
       sensors.
 - [ ] **W7 — Revisit decision 3 (SPI).** Bench bring-up is on **I2C via the STEMMA QT
