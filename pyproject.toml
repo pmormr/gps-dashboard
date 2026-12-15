@@ -74,6 +74,12 @@ pretty = true
 module = ["obd", "paho.mqtt.*", "sgp4.*", "pmtiles.*", "waitress.*"]
 ignore_missing_imports = true
 
+# ESPHome is not a project dependency: firmware/components/ is codegen that only
+# ever runs inside `uv tool run esphome`, so its imports don't resolve here.
+[[tool.mypy.overrides]]
+module = ["esphome.*"]
+ignore_missing_imports = true
+
 # Strict profile for the load-bearing, already-well-typed core. Ratchet items
 # left for later: disallow_untyped_calls, disallow_untyped_decorators, and
 # widening this module list to api.routes.*/tools.*/sensors.*/mqttbus.*.
