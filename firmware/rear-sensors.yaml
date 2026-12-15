@@ -1,0 +1,191 @@
+# Rear multi-sensor node (Seeed XIAO ESP32-C3): one board, one stream per chip.
+#
+#   sensors/rear/sht45    temp_c, humidity_pct                  every 30s
+#   sensors/rear/bmp388   pressure_hpa, temp_c                  every 30s
+#   sensors/rear/geiger   counts, window_s                      every 60s
+#   sensors/rear/<type>/status   retained online/offline
+#
+# Payload keys are the `<type>_readings` column names (api/sensor_schema.py).
+# Derived columns are NOT sent: ingest computes dew point / absolute humidity /
+# heat index for sht45 (common/humidity.py) and cpm / usv_h for geiger
+# (common/radiation.py).
+#
+# The ICM-20948 runs but publishes nothing yet — it logs one sample a minute
+# until the heading channel lands (plans/motion-imu-plan.md).
+#
+# Wiring: SHT45 + BMP388 + ICM-20948 daisy-chained on STEMMA QT to D4/D5;
+# GGreg20_V3 pulse output (active-low, 3V3 logic) on D3.
+#
+# Flashing (online prep step; runtime is fully offline on the van LAN):
+#   uv tool run esphome run firmware/rear-sensors.yaml   # first flash over USB, then OTA
+# Copy firmware/secrets.yaml.example -> firmware/secrets.yaml first (gitignored).
+
+substitutions:
+  node: rear                        # topic <node> segment + registry key
+  pi_host: 192.168.42.178           # Pi: MQTT broker AND stratum-1 NTP server
+
+esphome:
+  name: ${node}-sensors
+  friendly_name: Rear sensors
+  includes:
+    - include/utc_stamp.h
+
+esp32:
+  board: seeed_xiao_esp32c3
+  framework:
+    type: esp-idf
+
+external_components:
+  - source:
+      type: local
+      path: components
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+time:
+  - platform: sntp
+    id: sntp_time
+    servers:
+      - ${pi_host}
+
+i2c:
+  sda: GPIO6                        # XIAO C3 silkscreen D4
+  scl: GPIO7                        # XIAO C3 silkscreen D5
+  frequency: 400kHz
+
+icm20948:
+  address: 0x69
+  update_interval: 60s
+
+globals:
+  # Baseline for the Geiger window: the pulse total and uptime at the previous
+  # publish. -1 = no baseline yet, so the first update after boot only arms it.
+  - id: geiger_last_total
+    type: int
+    initial_value: '-1'
+  - id: geiger_last_ms
+    type: uint32_t
+    initial_value: '0'
+
+# All sensors are `internal` so ESPHome does NOT auto-publish per-sensor MQTT
+# topics — the only things on the bus are the combined JSON readings below.
+sensor:
+  - platform: sht4x
+    address: 0x44
+    update_interval: 10s
+    temperature:
+      id: sht_temp
+      internal: true
+    humidity:
+      id: sht_humidity
+      internal: true
+
+  - platform: bmp3xx_i2c
+    address: 0x77
+    update_interval: 10s
+    temperature:
+      id: bmp_temp
+      internal: true
+    pressure:
+      id: bmp_pressure
+      internal: true
+
+  # The C3 has no hardware pulse counter, so this counts in an interrupt —
+  # ample for a tube that tops out at a few thousand pulses a second.
+  - platform: pulse_counter
+    id: geiger_rate
+    internal: true
+    pin:
+      number: GPIO5                 # XIAO C3 silkscreen D3
+      mode: input
+    count_mode:
+      rising_edge: DISABLE
+      falling_edge: INCREMENT
+    update_interval: 60s
+    total:
+      id: geiger_total
+      internal: true
+      # Publish the exact pulse delta and the exact elapsed time, not the
+      # component's pulses/min figure: counts are what the statistics need,
+      # and ingest derives the rate. `ts` marks the END of the window.
+      on_value:
+        then:
+          - if:
+              condition:
+                lambda: 'return id(geiger_last_total) >= 0 && (int) x >= id(geiger_last_total);'
+              then:
+                - mqtt.publish_json:
+                    topic: sensors/${node}/geiger
+                    retain: true
+                    payload: |-
+                      stamp_utc(root, id(sntp_time).utcnow());
+                      root["counts"] = (int) x - id(geiger_last_total);
+                      root["window_s"] = (millis() - id(geiger_last_ms)) / 1000.0f;
+          - lambda: |-
+              id(geiger_last_total) = (int) x;
+              id(geiger_last_ms) = millis();
+
+mqtt:
+  broker: ${pi_host}
+  port: 1883
+  # Anonymous: the broker matches the app's trusted-LAN, no-auth stance.
+  discovery: false                  # no Home Assistant; we drive our own dashboard
+  topic_prefix: ${node}-sensors     # keeps any stray ESPHome topics out of sensors/#
+  # An MQTT client gets ONE will, but this node carries three streams. The will
+  # sits on sht45; bmp388 and geiger are announced online below and, on an
+  # ungraceful drop, read as online-but-stale (the dashboard's age check)
+  # rather than offline.
+  birth_message:
+    topic: sensors/${node}/sht45/status
+    payload: online
+    retain: true
+  will_message:
+    topic: sensors/${node}/sht45/status
+    payload: offline
+    retain: true
+  on_connect:
+    then:
+      - mqtt.publish:
+          topic: sensors/${node}/bmp388/status
+          payload: online
+          retain: true
+      - mqtt.publish:
+          topic: sensors/${node}/geiger/status
+          payload: online
+          retain: true
+
+interval:
+  - interval: 30s
+    then:
+      - if:
+          # Don't emit a row of nulls before the first reading lands.
+          condition:
+            lambda: 'return id(sht_temp).has_state();'
+          then:
+            - mqtt.publish_json:
+                topic: sensors/${node}/sht45
+                retain: true
+                payload: |-
+                  stamp_utc(root, id(sntp_time).utcnow());
+                  root["temp_c"] = id(sht_temp).state;
+                  root["humidity_pct"] = id(sht_humidity).state;
+      - if:
+          condition:
+            lambda: 'return id(bmp_pressure).has_state();'
+          then:
+            - mqtt.publish_json:
+                topic: sensors/${node}/bmp388
+                retain: true
+                payload: |-
+                  stamp_utc(root, id(sntp_time).utcnow());
+                  root["pressure_hpa"] = id(bmp_pressure).state;
+                  root["temp_c"] = id(bmp_temp).state;

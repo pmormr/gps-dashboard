@@ -7,6 +7,7 @@ the Pi just ingests what they publish.
 | Config | Board | Sensor | Topic |
 |--------|-------|--------|-------|
 | `cabin-bme680.yaml` | Seeed XIAO ESP32-C6 | Adafruit BME680 (BSEC2 IAQ) | `sensors/cabin/bme680` |
+| `rear-sensors.yaml` | Seeed XIAO ESP32-C3 | SHT45, BMP388, GGreg20_V3 Geiger, ICM-20948 (logging only) | `sensors/rear/{sht45,bmp388,geiger}` |
 
 ## Why ESPHome (not MicroPython)
 
@@ -28,8 +29,22 @@ uv tool run esphome run firmware/cabin-bme680.yaml        # first flash over USB
 
 ## MQTT contract
 
-The combined JSON published to `sensors/<node>/bme680` uses keys that are exactly
-the `bme680_readings` column names (`ts`, `temp_c`, `humidity_pct`, `pressure_hpa`,
+Every node publishes one combined JSON per stream whose keys are exactly that
+type's `<type>_readings` column names (`api/sensor_schema.py`), and sends only
+what it measures — derived columns are computed at ingest. For the cabin node:
+the JSON published to `sensors/<node>/bme680` uses the `bme680_readings` column
+names (`ts`, `temp_c`, `humidity_pct`, `pressure_hpa`,
 `gas_ohms`, `iaq`, `iaq_accuracy`, `co2_equivalent`, `breath_voc_equivalent`), so
 `mqttbus/ingest.py` stores it with no per-node config. Birth/will messages on
 `.../status` provide the `online`/`offline` LWT the ingest applies to the registry.
+
+A node carrying several streams (`rear-sensors.yaml`) still has a single MQTT
+client and therefore a single will: one stream gets the real LWT, the others are
+announced `online` on connect and show as online-but-stale after an ungraceful
+drop.
+
+## Custom components
+
+`components/icm20948/` is our own ESPHome external component for the ICM-20948
+IMU (ESPHome ships none). `include/` holds small C++ helpers shared by the node
+lambdas.
