@@ -148,11 +148,23 @@ export const DOMAIN_LABELS: Record<string, string> = {
   victron: 'House power',
   obd: 'Van',
   bme680: 'Cabin',
+  sht45: 'Rear cabin',
+  bmp388: 'Barometer',
+  geiger: 'Radiation',
   fridge: 'Fridge',
   system: 'Pi',
 }
 
-const DOMAIN_ORDER = ['victron', 'obd', 'bme680', 'fridge', 'system']
+const DOMAIN_ORDER = [
+  'victron',
+  'obd',
+  'bme680',
+  'sht45',
+  'bmp388',
+  'geiger',
+  'fridge',
+  'system',
+]
 
 /** Sensors in Van OS domain order (House power, Van, Cabin), unknowns last. */
 export function orderedSensors(sensors: SensorRow[]): SensorRow[] {
