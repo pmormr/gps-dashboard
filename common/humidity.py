@@ -8,7 +8,7 @@ temperature, i.e. "will venting dry the cabin"), and heat index (what the
 cabin *feels* like — the summer parked-in-the-sun number).
 
 Pure math, no I/O. The MQTT ingest (``mqttbus/ingest.py``) enriches bme680
-payloads with these before insert, and the ``api.db`` migration backfills
+and sht45 payloads with these before insert, and the ``api.db`` migration backfills
 historical rows — both through :func:`with_derived_humidity` /
 :func:`dew_point_c` / :func:`absolute_humidity_gm3`, so the derivation has
 exactly one implementation.
@@ -122,7 +122,7 @@ def heat_index_c(temp_c: float | None, rh_pct: float | None) -> float | None:
 
 
 def with_derived_humidity(payload: dict[str, object]) -> dict[str, object]:
-    """Return a bme680 payload copy with derived comfort channels added.
+    """Return a temp/RH payload copy with derived comfort channels added.
 
     Computes ``dew_point_c``, ``abs_humidity_gm3``, and ``heat_index_c`` from
     the payload's ``temp_c``/``humidity_pct``. Node-supplied values for the
@@ -131,7 +131,7 @@ def with_derived_humidity(payload: dict[str, object]) -> dict[str, object]:
     other absent metric).
 
     Args:
-        payload: Decoded bme680 reading JSON (not mutated).
+        payload: Decoded bme680/sht45 reading JSON (not mutated).
 
     Returns:
         A shallow copy with the derived keys filled in.

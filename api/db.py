@@ -370,6 +370,55 @@ def init_db(conn: sqlite3.Connection) -> None:
             PRIMARY KEY (sensor_id, span, bucket_ts)
         ) WITHOUT ROWID;
 
+        -- Rear multi-sensor ESPHome node (firmware/rear-sensors.yaml), ingested over MQTT like
+        -- bme680 — one stream and one table per chip. sht45 is a second cabin temp/RH
+        -- point; its dew_point_c/abs_humidity_gm3/heat_index_c are derived at ingest
+        -- exactly like bme680's (common/humidity.py). bmp388 is barometric pressure
+        -- plus the chip's own temperature. geiger: the node sends raw tube pulses
+        -- (`counts` over the `window_s` seconds ending at `timestamp`); cpm and usv_h
+        -- are derived at ingest (common/radiation.py), usv_h through an uncalibrated
+        -- tube factor. Column sets mirror api/sensor_schema.py.
+        CREATE TABLE IF NOT EXISTS sht45_readings (
+            id               INTEGER PRIMARY KEY AUTOINCREMENT,
+            sensor_id        INTEGER NOT NULL,
+            timestamp        TEXT NOT NULL,
+            temp_c           REAL,
+            humidity_pct     REAL,
+            dew_point_c      REAL,
+            abs_humidity_gm3 REAL,
+            heat_index_c     REAL
+        );
+        CREATE INDEX IF NOT EXISTS idx_sht45_sensor_time
+            ON sht45_readings(sensor_id, timestamp);
+        CREATE INDEX IF NOT EXISTS idx_sht45_time
+            ON sht45_readings(timestamp);
+
+        CREATE TABLE IF NOT EXISTS bmp388_readings (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            sensor_id    INTEGER NOT NULL,
+            timestamp    TEXT NOT NULL,
+            pressure_hpa REAL,
+            temp_c       REAL
+        );
+        CREATE INDEX IF NOT EXISTS idx_bmp388_sensor_time
+            ON bmp388_readings(sensor_id, timestamp);
+        CREATE INDEX IF NOT EXISTS idx_bmp388_time
+            ON bmp388_readings(timestamp);
+
+        CREATE TABLE IF NOT EXISTS geiger_readings (
+            id        INTEGER PRIMARY KEY AUTOINCREMENT,
+            sensor_id INTEGER NOT NULL,
+            timestamp TEXT NOT NULL,
+            counts    INTEGER,
+            window_s  REAL,
+            cpm       REAL,
+            usv_h     REAL
+        );
+        CREATE INDEX IF NOT EXISTS idx_geiger_sensor_time
+            ON geiger_readings(sensor_id, timestamp);
+        CREATE INDEX IF NOT EXISTS idx_geiger_time
+            ON geiger_readings(timestamp);
+
         CREATE TABLE IF NOT EXISTS alarm_rules (
             id          INTEGER PRIMARY KEY AUTOINCREMENT,
             sensor_id   INTEGER,

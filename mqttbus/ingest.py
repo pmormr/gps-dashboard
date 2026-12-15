@@ -22,17 +22,28 @@ import json
 import sqlite3
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from api.db import canonical_timestamp, get_connection, init_db
 from api.sensor_schema import HISTORY_TABLES, READING_TABLES, HistoryTable
 from common.humidity import with_derived_humidity
+from common.radiation import with_derived_dose
 from common.timefmt import parse_iso
 from mqttbus import topics
 from mqttbus.client import KEEPALIVE_SECONDS, broker_host, broker_port, make_client
 
 HEARTBEAT_SECONDS = 60
+
+#: Per-type payload enrichers, applied before insert. Nodes send only what they
+#: measure; derived columns (dew point, dose rate) are computed here so the physics
+#: has one implementation and the columns are queryable like any metric.
+ENRICHERS: dict[str, Callable[[dict[str, object]], dict[str, object]]] = {
+    'bme680': with_derived_humidity,
+    'sht45': with_derived_humidity,
+    'geiger': with_derived_dose,
+}
 
 # A node NTP-synced off the Pi should never be ahead of receipt by more than a
 # small skew; a larger lead means an unsynced/garbage clock, so fall back to
@@ -168,10 +179,9 @@ def record_reading(
     receipt_iso = canonical_timestamp(receipt_dt.isoformat())
     sensor_id = ensure_sensor(conn, topic.node, topic.type, receipt_iso)
     ts = resolve_timestamp(payload, receipt_dt, stats)
-    # Derived moisture channels: the node sends temp/RH; dew point and absolute
-    # humidity are computed here so the columns are queryable like any metric.
-    if topic.type == 'bme680':
-        payload = with_derived_humidity(payload)
+    enrich = ENRICHERS.get(topic.type)
+    if enrich is not None:
+        payload = enrich(payload)
     metrics = spec['metrics']
     columns = ', '.join(['sensor_id', 'timestamp', *metrics])
     placeholders = ', '.join(['?'] * (len(metrics) + 2))

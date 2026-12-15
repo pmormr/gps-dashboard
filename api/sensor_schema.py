@@ -56,6 +56,24 @@ READING_TABLES: dict[str, ReadingTable] = {
             'gas_ohms',
         ],
     },
+    'sht45': {
+        'table': 'sht45_readings',
+        'metrics': [
+            'temp_c',
+            'humidity_pct',
+            'dew_point_c',
+            'abs_humidity_gm3',
+            'heat_index_c',
+        ],
+    },
+    'bmp388': {
+        'table': 'bmp388_readings',
+        'metrics': ['pressure_hpa', 'temp_c'],
+    },
+    'geiger': {
+        'table': 'geiger_readings',
+        'metrics': ['cpm', 'usv_h', 'counts', 'window_s'],
+    },
     'obd': {
         'table': 'obd_readings',
         'metrics': [
@@ -405,7 +423,7 @@ THROTTLE_LIVE_MASK = sum(bit for bit in _THROTTLED_BITS if 0 < bit < 0x10000)
 #: entry (a test guards the drift that left Victron unlabelled). Presentation companion
 #: to the storage-focused ``READING_TABLES`` above.
 METRIC_META: dict[str, MetricMeta] = {
-    # BME680 environmental node.
+    # Environmental nodes (cabin BME680; rear SHT45 + BMP388 share these columns).
     'temp_c': _m('Temp', '°C', dec=1, color=_RED, convert='c_to_f', group='environment'),
     'humidity_pct': _m('Humidity', '%', dec=1, color=_BLUE, y_range=[0, 100], group='environment'),
     # Derived comfort channels — computed from temp_c + humidity_pct at ingest
@@ -425,6 +443,13 @@ METRIC_META: dict[str, MetricMeta] = {
     'co2_equivalent': _m('CO₂-eq', 'ppm', dec=0, color=_AMBER, group='environment'),
     'breath_voc_equivalent': _m('Breath VOC', 'ppm', dec=2, color=_ORANGE, group='environment'),
     'gas_ohms': _m('Gas', 'Ω', dec=0, color=_CYAN, group='environment'),
+    # Geiger counter (rear node). The node sends counts + window_s; cpm and usv_h
+    # are derived at ingest (common/radiation.py). Background is a few counts per
+    # window, so the raw series is Poisson-noisy — smoothed by default.
+    'cpm': _m('Count rate', 'cpm', dec=0, color=_GREEN, group='radiation', smooth=5),
+    'usv_h': _m('Dose rate', 'µSv/h', dec=3, color=_AMBER, group='radiation', smooth=5),
+    'counts': _m('Counts', dec=0, chart=False, group='radiation'),
+    'window_s': _m('Window', 's', dec=0, chart=False, group='radiation'),
     # OBD-II van node.
     'rpm': _m('RPM', 'rpm', dec=0, color=_RED, y_range=[0, 6000], group='engine'),
     'speed_kph': _m('Speed', 'km/h', dec=0, color=_BLUE, convert='kph_to_mph', group='engine'),

@@ -62,6 +62,45 @@ def test_bme680_derives_moisture_channels(conn: sqlite3.Connection) -> None:
     assert partial['abs_humidity_gm3'] is None
 
 
+def test_sht45_derives_moisture_channels(conn: sqlite3.Connection) -> None:
+    """An sht45 temp/RH payload gets the same derived channels as bme680."""
+    topic = topics.SensorTopic(node='rear', type='sht45', kind='reading')
+    record_reading(
+        conn, topic, {'ts': TS, 'temp_c': 20.0, 'humidity_pct': 50.0}, RECEIPT, IngestStats()
+    )
+
+    row = conn.execute('SELECT * FROM sht45_readings').fetchone()
+    assert row['temp_c'] == 20.0
+    assert row['dew_point_c'] == pytest.approx(9.26, abs=0.05)
+    assert row['heat_index_c'] is not None
+
+
+def test_records_bmp388_reading(conn: sqlite3.Connection) -> None:
+    """A bmp388 payload lands in bmp388_readings with no derived columns."""
+    topic = topics.SensorTopic(node='rear', type='bmp388', kind='reading')
+    record_reading(
+        conn, topic, {'ts': TS, 'pressure_hpa': 984.7, 'temp_c': 14.5}, RECEIPT, IngestStats()
+    )
+
+    row = conn.execute('SELECT * FROM bmp388_readings').fetchone()
+    assert row['pressure_hpa'] == 984.7
+    assert row['temp_c'] == 14.5
+
+
+def test_geiger_derives_rate_and_dose(conn: sqlite3.Connection) -> None:
+    """Ingest turns counts + window into cpm and usv_h; NULL when the window is absent."""
+    topic = topics.SensorTopic(node='rear', type='geiger', kind='reading')
+    record_reading(conn, topic, {'ts': TS, 'counts': 10, 'window_s': 30.0}, RECEIPT, IngestStats())
+    record_reading(conn, topic, {'ts': TS, 'counts': 10}, RECEIPT, IngestStats())
+
+    full, partial = conn.execute('SELECT * FROM geiger_readings ORDER BY id').fetchall()
+    assert full['counts'] == 10
+    assert full['cpm'] == pytest.approx(20.0)
+    assert full['usv_h'] == pytest.approx(0.184)
+    assert partial['cpm'] is None
+    assert partial['usv_h'] is None
+
+
 def test_records_obd_reading(conn: sqlite3.Connection) -> None:
     """An obd payload lands in obd_readings; the wide column set maps correctly."""
     topic = topics.SensorTopic(node='van', type='obd', kind='reading')
