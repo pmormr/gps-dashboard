@@ -149,8 +149,9 @@ touches other sources' rows. The `place_wiki` cache is a fifth, place-shaped-but
 
 The "vibe" figures behind the Drive HUD's current-town readout
 (`GET /api/places/<id>/stats`): income, home value, crime, lodging per diem and
-a college-town flag. US only. The tap-open layer card (and with it any display
-of the yearly crime history) is still planned — `plans/town-stats-plan.md`.
+a college-town flag — a feel for the area, not precise figures. US only; CA/MX
+towns have no stats. Display (readout + tap-open layer card): frontend.md
+"Town compass".
 
 - **Stats belong to regions, not towns.** A region is a Census unit keyed by
   `api.db.region_id()` (`place:0844320`, `cousub:3402320230`, `county:08065`,
@@ -210,6 +211,8 @@ of the yearly crime history) is still planned — `plans/town-stats-plan.md`.
     is short as well. The importer's `believable_years` then drops a *region's*
     years in which its main department is missing (the pool is whoever else
     reported).
+  - Some jumps are the FBI's own data, not gaps: Chicago reads 2.5× national
+    violent crime in 2020 and 1.3× in 2025, with twelve months filed in both.
   - County figures run low where State Police do the patrolling (rural NY/PA/New
     England): only city + county agencies are pulled, and state-police agencies
     are not listed per county.
@@ -223,6 +226,10 @@ of the yearly crime history) is still planned — `plans/town-stats-plan.md`.
   - Per-resident rates mislead in small-resident retail towns (property crime in
     Tukwila, Emeryville) and the college flag counts a mostly-online school's
     whole enrolment at its campus (Manchester NH, Lynchburg VA).
+- **Eliminated:** Zillow's 3-bedroom cut as "typical home value" (covers 38% of
+  towns of 100–999 residents, all-homes 62%); the LEAIC agency crosswalk (latest
+  edition 2012, login-walled — the agency list carries county + lat/lon itself);
+  scaling a crime year up from the months filed (inflates quarterly filers).
 - **Key:** GSA, College Scorecard and the FBI all take the one api.data.gov key
   — `common/datagov.py` resolves it from `--api-key`, `$DATA_GOV_API_KEY`, or
   `/etc/default/gps-datagov` on the Pi (`root:pmorgan 640`, hand-maintained).
@@ -232,7 +239,9 @@ of the yearly crime history) is still planned — `plans/town-stats-plan.md`.
   (~150 MB, **after** `geonames`) and `crime` (**after** `townstats`; the first
   run is the full ~30k-call walk, later runs ask each agency only for the years
   it lacks plus its newest year again). The crime cache lives in
-  `staging/crime/cache`, so a cancelled run resumes.
+  `staging/crime/cache`, so a cancelled run resumes; seeding it with another
+  machine's `calls.jsonl` + `agencies/` (laptop: `~/.cache/gps-dashboard/fbi-cde/`)
+  skips the walk.
 
 ## Wikipedia cache (`place_wiki`)
 
@@ -311,6 +320,17 @@ RIDB:
 - Tour-audio caching for offline richness (tours are already fully readable
   offline via embedded transcripts).
 - A "today at nearby parks" Home card; per-state parks data if coverage hurts.
+- **Area statistics:** stats on the compass ring labels and for GNIS hamlets (no
+  `town_regions` link; their county would serve); Canada (the 2021 census has
+  income + dwelling value); a tract-level figure under the van (~85k polygons);
+  per-offense crime (the summarized endpoint takes homicide, robbery, burglary,
+  larceny, motor-vehicle-theft slugs; theft *from* vehicles not found). Zillow's
+  terms of use are unread — attribution is expected.
+- **Other feeds on the same api.data.gov key** (all answered 2026-12-13):
+  alt-fuel stations incl. propane with nozzle types (`developer.nlr.gov` — a
+  places source), PVWatts expected solar by month, residential electricity price
+  by location, NPS alerts, FEC donations by ZIP, NASA space weather + near-earth
+  objects.
 
 Eliminated (2026-07-14 backlog wrap-up — don't reopen without new evidence):
 
