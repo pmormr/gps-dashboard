@@ -111,8 +111,7 @@ Scope change on resume: the node may also carry an **SHT45**, a **BMP388**, and 
       the main loop. Decide at the vibration phase: move the IMU to SPI, or stay on
       I2C and drain the FIFO from the main loop at a lower ODR.
 - [ ] **W6 — Doc folds.** Open decisions A/B above; `sensor-ideas.md` (Geiger graduates,
-      SHT45/BMP388 unlisted); CLAUDE.md's plan list omits `data-update`, `drive-hud`,
-      `voice-memos`.
+      SHT45/BMP388 unlisted).
 
 ---
 
