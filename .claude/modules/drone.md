@@ -66,11 +66,10 @@ service, no mount. The timer is a **timer-driven oneshot** — the post-receive
 hook installs the units and enables the timer on a `deploy/` change but never
 restarts it.
 
-The NAS footage directory is `/volume1/drone`. It was `/volume2/misc/Drone` until
-rex-nas left UGOS on 2026-12-14, and rows imported before then keep that prefix in
-`media_path`. `--incremental` skips by `media_path`, so pre-migration clips copied
-back under `/volume1/drone` are re-processed rather than skipped unless the stored
-prefix is rewritten first.
+The NAS footage directory is `/volume1/drone`. `--incremental` skips by `media_path`,
+so moving footage means rewriting the stored prefix in the same step; otherwise every
+clip is re-extracted. Last done 2026-12-16, when the pre-migration clips moved there
+from `/volume2/misc/Drone`.
 
 ## Data tier
 
