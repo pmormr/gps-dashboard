@@ -179,7 +179,7 @@ rung never fires — the town's county has ACS income for all but 24 towns
      `REGION_METRIC_SOURCES`; the HUD shows `VIOL 0.9×  PROP 1.8×` on a
      second stats line (value ÷ the `us` layer's), `~` + dim for a
      wider-region figure. Headless check at Cheyenne, tablet + phone widths.
-   - [ ] **Deploy**: push, then on the Pi run `townstats` (townships, per
+   - [x] **Deploy** (on the Pi 2026-12-14): push, then on the Pi run `townstats` (townships, per
      diem, colleges) and then `crime` (needs WAN; the first crime run pulls
      the full history, ≈30k calls / ~100 min / several hundred MB — or
      copy the laptop's `~/.cache/gps-dashboard/fbi-cde/calls.jsonl` (52
