@@ -14,4 +14,4 @@ Environment=GPS_DB_PATH=/mnt/nvme/data/gps_history.db
 # SSH host and exits 0, keeping the fresh on-NVMe snapshot either way.
 ExecStart=/mnt/nvme/gps-dashboard/.venv/bin/python -m tools.backup_db \
     --snap /mnt/nvme/backup/gps_history.snap.db \
-    --ssh rex-nas --remote-dir /volume1/backups/gps-dashboard
+    --ssh rex-nas --remote-dir /srv/bulk/backups/gps-dashboard

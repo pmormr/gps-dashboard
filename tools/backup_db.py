@@ -307,7 +307,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--ssh', default='rex-nas', help='SSH destination for the NAS')
     parser.add_argument(
         '--remote-dir',
-        default='/volume1/backups/gps-dashboard',
+        default='/srv/bulk/backups/gps-dashboard',
         help='NAS backup root (current/ + history/ live under it)',
     )
     parser.add_argument('--keep-daily', type=int, default=7, help='recent days to keep')

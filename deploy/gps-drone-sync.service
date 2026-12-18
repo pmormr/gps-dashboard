@@ -13,4 +13,4 @@ Environment=GPS_DB_PATH=/mnt/nvme/data/gps_history.db
 # clips already imported (by media_path). A no-op when rex-nas is unreachable
 # (boondocking) — the importer preflights the SSH host and exits 0.
 ExecStart=/mnt/nvme/gps-dashboard/.venv/bin/python -m tools.import_drone \
-    --ssh rex-nas --remote-dir /volume1/drone --incremental --jobs 8
+    --ssh rex-nas --remote-dir /srv/bulk/drone --incremental --jobs 8

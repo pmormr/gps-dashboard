@@ -32,7 +32,7 @@ App files live on an NVMe drive mounted at `/mnt/nvme`:
 - `/mnt/nvme/gps-dashboard` — working tree (overwritten by deploys)
 - `/mnt/nvme/data/gps_history.db` — database (persists across deploys)
 - `/mnt/nvme/data/places.db` — places-tier sidecar DB, ATTACHed by every `get_connection()`; path derives beside the main DB (`GPS_PLACES_DB_PATH` overrides). Rebuildable from public sources, deliberately **outside** the backup path (places.md)
-- `/mnt/nvme/backup/gps_history.snap.db` — consistent DB snapshot, refreshed 6-hourly by `gps-db-backup.timer` and pushed to rex-nas `/volume1/backups/gps-dashboard/` when reachable (retention + restore procedure → `tools/backup_db.py` docstring)
+- `/mnt/nvme/backup/gps_history.snap.db` — consistent DB snapshot, refreshed 6-hourly by `gps-db-backup.timer` and pushed to rex-nas `/srv/bulk/backups/gps-dashboard/` when reachable (retention + restore procedure → `tools/backup_db.py` docstring)
 - `/mnt/nvme/data/radio-audio/` — VOX-captured transmission WAVs, written by `radio-recorder` with its own retention pruner (rows outlive audio); rebuild-worthless ephemera, deliberately outside the backup path
 - `/mnt/nvme/mediamtx/mediamtx` — MediaMTX static binary (manual install; its config is `deploy/mediamtx.yml`, read from the working tree so it deploys on push)
 - `/mnt/nvme/cache/tiles/` — raster (USGS) tile cache (persists across deploys)

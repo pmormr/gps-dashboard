@@ -66,10 +66,10 @@ service, no mount. The timer is a **timer-driven oneshot** — the post-receive
 hook installs the units and enables the timer on a `deploy/` change but never
 restarts it.
 
-The NAS footage directory is `/volume1/drone`. `--incremental` skips by `media_path`,
+The NAS footage directory is `/srv/bulk/drone`. `--incremental` skips by `media_path`,
 so moving footage means rewriting the stored prefix in the same step; otherwise every
-clip is re-extracted. Last done 2026-12-16, when the pre-migration clips moved there
-from `/volume2/misc/Drone`.
+clip is re-extracted. Last done 2026-12-18, when the NAS pool was remounted from
+`/volume1` to `/srv/bulk`.
 
 ## Data tier
 
