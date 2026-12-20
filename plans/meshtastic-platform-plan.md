@@ -82,7 +82,8 @@ What the integration delivers (the chosen scope):
   (transitively `protobuf`, `pyserial`, `pypubsub`, and `bleak` — BLE, unused but
   not separable). Runtime is pure-Python protobuf over a TCP socket → **offline-
   clean** (internet only at `uv sync`, cached). Chosen over hand-rolling a protobuf
-  client. **Needs sign-off (the project asks before adding deps).**
+  client. **Approved 2026-12-20.** `bleak` drags in `dbus-fast` on Linux; the whole
+  tree resolves wheels-only for the Pi (aarch64, cp311).
 - **M4 — Data model (mirrors the drone tier).** Mesh is its own entity tier,
   fully rebuildable from the live node DB on reconnect; never touches `gps_points`/
   `track_points`. Schema added in `api/db.py` (the project's migration home),
@@ -160,8 +161,9 @@ Probed the live node (`uvx meshtastic --host 192.168.42.179 --info` + `/json/rep
 
 The bulk. Order roughly top-to-bottom.
 
-- [ ] **1a — dep:** add `meshtastic` to `pyproject.toml` + `uv.lock` (M3); confirm the
-      offline cache carries it + transitive deps. **(gated on M3 sign-off.)**
+- [x] **1a — dep:** `meshtastic` added to `pyproject.toml` + `uv.lock` (M3). The first
+      push carrying this lock needs the Pi **online** — its `uv sync` fetches seven new
+      wheels into the cache; offline deploys are clean after that.
 - [ ] **1b — schema:** `mesh_nodes` / `mesh_positions` / `mesh_messages` in `api/db.py`
       (M4), with indexes on `(node_num, timestamp)` + `last_heard_utc`.
 - [ ] **1c — daemon:** `meshd/listener.py` (name TBD) — `TCPInterface(GPS_MESH_HOST)`,
@@ -248,8 +250,6 @@ The payoff view — live situational awareness for someone on the trail.
   router (preferred) vs. rely on the env override / mDNS. Confirm.
 - **M-TAB — nav tab name + icon** for the hiking/messaging surface (e.g. "Mesh" 📡 /
   🕸️ / 💬). Minor; decide at 3a.
-- **M3 sign-off — add the `meshtastic` dep** (pulls `protobuf`/`pyserial`/`pypubsub`/
-  `bleak`). Runtime-offline-clean. Approve?
 - **Daemon package name** — `meshd/` (peer to `logger/`/`processor/`) vs. another home.
   Minor.
 
