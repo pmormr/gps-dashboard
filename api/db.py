@@ -705,6 +705,85 @@ def init_db(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_owntracks_points_timestamp
             ON owntracks_points(timestamp);
 
+        -- Mesh tier — Meshtastic traffic heard by the van's node, written only
+        -- by the mesh-listener daemon (mesh/listener.py) over the node's TCP
+        -- API (see plans/meshtastic-platform-plan.md). Its own entity tier,
+        -- never joined into the van's position path. mesh_nodes is the
+        -- registry: one row per node with its latest state embedded, re-seeded
+        -- from the node's own DB on every connect (first_heard_utc and the two
+        -- time series below are the only parts that are not rebuildable).
+        -- battery_level is Meshtastic's raw value (101 = externally powered).
+        -- last_heard_utc is the Pi clock for a live packet and the node's clock
+        -- for a seeded row; it and the last_* position only ever move forward.
+        CREATE TABLE IF NOT EXISTS mesh_nodes (
+            node_num          INTEGER PRIMARY KEY,
+            node_id           TEXT,
+            long_name         TEXT,
+            short_name        TEXT,
+            hw_model          TEXT,
+            role              TEXT,
+            public_key        TEXT,
+            hops_away         INTEGER,
+            snr               REAL,
+            battery_level     INTEGER,
+            voltage           REAL,
+            channel_util      REAL,
+            air_util_tx       REAL,
+            uptime_s          INTEGER,
+            last_lat          REAL,
+            last_lon          REAL,
+            last_alt          REAL,
+            last_position_utc TEXT,
+            first_heard_utc   TEXT NOT NULL,
+            last_heard_utc    TEXT,
+            is_self           INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_mesh_nodes_last_heard
+            ON mesh_nodes(last_heard_utc);
+
+        -- Position time series from live packets only (the seed feeds the
+        -- registry, not this table). timestamp is the sender's fix time when it
+        -- sent a plausible one, else the Pi's receive time. A repeat of the
+        -- node's previous lat/lon is not stored — fixed and precision-truncated
+        -- nodes rebroadcast the same point indefinitely. precision_bits is the
+        -- channel's position precision (32 = full, 13 ≈ km on public LongFast).
+        CREATE TABLE IF NOT EXISTS mesh_positions (
+            id             INTEGER PRIMARY KEY AUTOINCREMENT,
+            node_num       INTEGER NOT NULL,
+            timestamp      TEXT NOT NULL,
+            lat            REAL NOT NULL,
+            lon            REAL NOT NULL,
+            altitude       REAL,
+            precision_bits INTEGER,
+            source         TEXT NOT NULL,
+            snr            REAL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_mesh_positions_node_time
+            ON mesh_positions(node_num, timestamp);
+        CREATE INDEX IF NOT EXISTS idx_mesh_positions_timestamp
+            ON mesh_positions(timestamp);
+
+        -- Text messages. direction is 'rx' (heard) or 'tx' (ours); status is
+        -- NULL for rx. packet_id is the mesh packet id, the rx dedup key.
+        CREATE TABLE IF NOT EXISTS mesh_messages (
+            id        INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp TEXT NOT NULL,
+            packet_id INTEGER,
+            from_num  INTEGER NOT NULL,
+            to_num    INTEGER NOT NULL,
+            channel   INTEGER NOT NULL DEFAULT 0,
+            text      TEXT NOT NULL,
+            snr       REAL,
+            rssi      INTEGER,
+            hops_away INTEGER,
+            direction TEXT NOT NULL,
+            status    TEXT
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_mesh_messages_packet
+            ON mesh_messages(from_num, packet_id);
+        CREATE INDEX IF NOT EXISTS idx_mesh_messages_timestamp
+            ON mesh_messages(timestamp);
+
         -- Offline-data update runs (plans/data-update-plan.md): history +
         -- single-flight bookkeeping written only by the detached runner
         -- (updater/run.py); Flask reads. Never a freshness source — freshness

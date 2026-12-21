@@ -1,0 +1,29 @@
+# Mesh listener — the sole client of the van Meshtastic node's TCP API (:4403),
+# writing the mesh tier (mesh_nodes / mesh_positions / mesh_messages). Design:
+# plans/meshtastic-platform-plan.md (M2).
+#
+# Enabled-gated like sensor-victron/radio-control — stays disabled until
+# enabled by hand, so a host without the node on its LAN never crash-loops.
+# The node allows only a few API clients and each pays a full config handshake:
+# nothing else on the Pi should connect to it while this runs.
+#
+# GPS_MESH_HOST is the node's address on vannet; change it here (unit edit +
+# push) if its DHCP lease ever moves.
+[Unit]
+Description=Mesh listener (Meshtastic node TCP API → SQLite)
+After=network.target
+
+[Service]
+Type=simple
+User=pmorgan
+WorkingDirectory=/mnt/nvme/gps-dashboard
+Environment=GPS_DB_PATH=/mnt/nvme/data/gps_history.db
+Environment=GPS_MESH_HOST=192.168.42.179
+ExecStart=/mnt/nvme/gps-dashboard/.venv/bin/python -m mesh.listener
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

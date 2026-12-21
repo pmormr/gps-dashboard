@@ -27,7 +27,7 @@ build-backend = "hatchling.build"
 # every package on sys.path — so scripts run as `uv run tools/foo.py` can import
 # `common`, `api`, `processor`, … with no sys.path bootstrap.
 [tool.hatch.build.targets.wheel]
-packages = ["api", "broadcast", "common", "logger", "mqttbus", "processor", "radio", "sensors", "tools", "updater"]
+packages = ["api", "broadcast", "common", "logger", "mesh", "mqttbus", "processor", "radio", "sensors", "tools", "updater"]
 
 [dependency-groups]
 dev = [
@@ -54,7 +54,7 @@ line-length = 100
 select = ["E", "F", "W", "I", "UP", "B"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["api", "broadcast", "common", "logger", "mqttbus", "processor", "radio", "sensors", "tools", "updater"]
+known-first-party = ["api", "broadcast", "common", "logger", "mesh", "mqttbus", "processor", "radio", "sensors", "tools", "updater"]
 
 [tool.ruff.format]
 # Codebase is overwhelmingly single-quoted; keep it that way.
@@ -65,14 +65,14 @@ quote-style = "single"
 # but don't force annotations — untyped function bodies stay unchecked until a
 # module opts into the strict profile below. Strict surface ratchets outward.
 python_version = "3.11"
-files = ["api", "broadcast", "common", "logger", "mqttbus", "processor", "radio", "sensors", "tools", "updater", "tests"]
+files = ["api", "broadcast", "common", "logger", "mesh", "mqttbus", "processor", "radio", "sensors", "tools", "updater", "tests"]
 warn_redundant_casts = true
 warn_unused_configs = true
 pretty = true
 
 # Untyped third-party libraries (no stubs shipped).
 [[tool.mypy.overrides]]
-module = ["obd", "paho.mqtt.*", "sgp4.*", "pmtiles.*", "waitress.*"]
+module = ["obd", "paho.mqtt.*", "sgp4.*", "pmtiles.*", "waitress.*", "meshtastic.*", "pubsub.*"]
 ignore_missing_imports = true
 
 # ESPHome is not a project dependency: firmware/components/ is codegen that only
@@ -85,7 +85,7 @@ ignore_missing_imports = true
 # left for later: disallow_untyped_calls, disallow_untyped_decorators, and
 # widening this module list to api.routes.*/tools.*/sensors.*/mqttbus.*.
 [[tool.mypy.overrides]]
-module = ["processor.*", "common.*", "logger.*", "radio.*", "updater.*", "broadcast.*", "weather.*", "api.db", "api.params"]
+module = ["processor.*", "common.*", "logger.*", "mesh.*", "radio.*", "updater.*", "broadcast.*", "weather.*", "api.db", "api.params"]
 disallow_untyped_defs = true
 disallow_incomplete_defs = true
 disallow_any_generics = true
