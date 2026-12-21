@@ -19,6 +19,12 @@
 > delivery ACK as the safety link) and adds **active polling** of tracked nodes
 > (**M7**). Phases reshaped: 2 = the active link (DM/ACK + poll), 3 = the hiking
 > command-center UI; telemetry/track-lines/correlation slide to Phase 4.
+>
+> **Iteration 3** (2026-12-20) — M3 approved and the dep added; Phase 1 split into
+> **1A ingest** (schema + daemon + unit + mapping tests — **code landed, not yet
+> deployed**) and **1B read path** (routes + Map overlay + Systems card). Outbox-row
+> send IPC and the `mesh/` package name confirmed. Stock firmware on every node;
+> MeshCore is parked (see Eliminated pathways).
 
 ## Context
 
@@ -88,32 +94,39 @@ What the integration delivers (the chosen scope):
   fully rebuildable from the live node DB on reconnect; never touches `gps_points`/
   `track_points`. Schema added in `api/db.py` (the project's migration home),
   canonical ms-UTC timestamps throughout:
-  - `mesh_nodes(node_num PK, node_id, long_name, short_name, hw_model, role,
-    public_key, hops_away, snr, battery_level, voltage, channel_util, air_util_tx,
-    uptime_s, last_lat, last_lon, last_alt, first_heard_utc, last_heard_utc, is_self,
-    tracked, poll_interval_s, last_contact_utc)` — registry, one row per node, latest
-    state embedded (like `sensors` rows / `drone_flights`). Updated on NODEINFO +
-    telemetry + position packets. `tracked` flags a node the poller actively probes
-    (M7); `last_contact_utc` = last confirmed round-trip (passive or polled).
-  - `mesh_positions(id, node_num, timestamp, lat, lon, altitude, source, snr)` —
-    position time series (mirror `drone_track_points`). `source` in `broadcast`|
-    `requested` (M7 polls land here too). Backs the Map overlay (latest per node
-    now; per-node track lines later).
+  - `mesh_nodes` — registry, one row per node with its latest state embedded (like
+    `sensors` rows / `drone_flights`): identity, link (`hops_away`/`snr`), device
+    metrics, `last_lat`/`last_lon`/`last_alt`/`last_position_utc`,
+    `first_heard_utc`/`last_heard_utc`, `is_self`. Fed by the node-DB seed on every
+    connect and by live NODEINFO/telemetry/position packets; a partial update never
+    erases a field, and heard time + position only move forward (a seed can be older
+    than a live packet). **Phase 2 adds** `tracked`, `poll_interval_s`,
+    `last_contact_utc` (M7) by `ALTER TABLE`.
+  - `mesh_positions(id, node_num, timestamp, lat, lon, altitude, precision_bits,
+    source, snr)` — position time series from **live packets only** (mirror
+    `drone_track_points`). `timestamp` = the sender's fix time when plausible, else
+    the Pi's receive time; unique on `(node_num, timestamp)`. A repeat of the node's
+    previous lat/lon is **not stored** (fixed and precision-truncated nodes
+    rebroadcast one point forever — "still alive" is `last_heard_utc`'s job).
+    `source` in `broadcast`|`requested` (M7 polls land here too). `precision_bits`
+    separates a full fix (32) from a public-channel km-grid one (13).
   - `mesh_checks(id, node_num, timestamp, kind, ok, rtt_ms, hops, snr)` — active-poll
-    results (M7). `kind` in `position`|`traceroute`; one row per poll attempt
-    (`ok=0` on timeout). Backs the connectivity/last-contact signal + the
-    silent-node alarm (M9).
-  - `mesh_messages(id, timestamp, from_num, to_num, channel, text, snr, rssi,
-    hops_away, direction, status)` — text both ways. `direction` in `rx`|`tx`;
-    `status` in `queued`|`sent`|`acked`|`failed` (the DM delivery ACK — M8). Backs
-    the chat thread **and** is the send queue: Flask inserts a `tx`/`queued` row, the
-    daemon drains and updates status (folds the outbox into one table — see M-IPC).
+    results (M7), **created in Phase 2**. `kind` in `position`|`traceroute`; one row
+    per poll attempt (`ok=0` on timeout). Backs the connectivity/last-contact signal
+    + the silent-node alarm (M9).
+  - `mesh_messages(id, timestamp, packet_id, from_num, to_num, channel, text, snr,
+    rssi, hops_away, direction, status)` — text both ways. `direction` in `rx`|`tx`;
+    `status` NULL for rx, `queued`|`sent`|`acked`|`failed` for tx (the DM delivery
+    ACK — M8). `(from_num, packet_id)` is the rx dedup key. Backs the chat thread
+    **and** is the send queue: Flask inserts a `tx`/`queued` row, the daemon drains
+    and updates status (the outbox lives in this table — confirmed 2026-12-20).
 - **M5 — Enabled-gated, address-configured service.** `deploy/mesh-listener.service`,
   enabled-gated like `radio-control`/`sensor-obd`/`sensor-victron` (won't crash-loop
   if the node is unreachable). Node host via env (`GPS_MESH_HOST`, default
   `192.168.42.179`); the unit installs via the existing `deploy/*.service` glob, plus
   an enabled-gated restart stanza in the post-receive hook (mirror radio 1i). The
-  node's DHCP lease should be **reserved** so the address is stable (M-ADDR).
+  node's DHCP lease should be **reserved** so the address is stable (M-ADDR). The
+  hook lives on the Pi, not in the repo — the restart stanza is a manual on-Pi edit.
 - **M6 — Privacy / channel.** Receiving positions/telemetry/text and sending text over
   the TCP API need **no** node reconfig (unlike the MQTT path), and we don't enable
   MQTT or map reporting. The node is on the public default-key LongFast channel at
@@ -138,6 +151,37 @@ What the integration delivers (the chosen scope):
   > N min" is the core safety signal — wire it as an `alarm_rules` row raising
   `alarm_events` (reuse the sensor-platform alarm tables) off `last_contact_utc`,
   rather than building new alerting. Design-in; lands with the hiking UI (Phase 3).
+  **Dependency gap:** only the tables exist — the alarm evaluator
+  (`mqttbus/alarms.py`) is unbuilt, so 3b either builds it or does a minimal check
+  of its own. Decide at Phase 3.
+
+## Library + node traps (found building 1A)
+
+- **pypubsub holds listeners weakly.** A lambda or a bound method of a temporary
+  object subscribed inline is collected at once and silently never fires. The
+  daemon's `EventBridge` lives for the whole process for this reason.
+- **The node pushes its own device telemetry to the API about once a minute**, even
+  on a silent mesh. That is the staleness watchdog's basis: no data for 5 min means
+  the link is dead, not the mesh quiet (off-grid, hours of mesh silence is normal).
+- **The library retries a dropped socket once on its own**, re-downloading the node
+  DB; `meshtastic.connection.lost` fires only when that retry fails. Node-DB entries
+  arrive on `meshtastic.node.updated` both times, so the seed needs no special path.
+- **`close()` can race a fresh heartbeat timer** that then re-arms every 5 min for
+  the life of the process; the daemon cancels it after closing.
+- **Protobuf omits zero values from the dicts:** an absent `role` is `CLIENT`, an
+  absent `channel` is 0, an absent `hopLimit` is 0. `hopStart` absent = hops unknown.
+- **The van node's battery fields are junk** (8.18 V at 0 % — no cell fitted), and
+  as of 2026-12-20 it reports **no GPS fix** (its own position entry is a bare time).
+  The Systems card (1g) must not present either as real.
+
+## Eliminated pathways
+
+- **One radio receiving Meshtastic + MeshCore (custom firmware).** An SX1262 has one
+  demodulator on one frequency/SF/bandwidth; LongFast is 906.875 MHz / SF11 / 250 kHz
+  and MeshCore's US preset is 910.525 MHz / SF7 / 62.5 kHz. Time-slicing is lossy and
+  means owning a merged fork. If MeshCore returns, it is a **second radio** on stock
+  companion firmware with the merge done on the Pi (a `network` column on the mesh
+  tables + a second adapter).
 
 ## Phase 0 — Feasibility — **DONE (2026-06-29)**
 
@@ -157,36 +201,47 @@ Probed the live node (`uvx meshtastic --host 192.168.42.179 --info` + `/json/rep
 - **Security note (not for the repo):** the config dump exposes the node's private key
   and the WiFi PSK — these go in **neither** the repo, the vault, nor memory.
 
-## Phase 1 — Ingest daemon + node DB + Map overlay + Systems health (read path)
+## Phase 1A — Ingest (schema + daemon) — **code landed 2026-12-20, not deployed**
 
-The bulk. Order roughly top-to-bottom.
+Python only, invisible when deployed: an enabled-gated service writing `mesh_*`
+tables. Deployed first so the reconnect logic soaks against the real node and 1B
+builds against real data.
 
 - [x] **1a — dep:** `meshtastic` added to `pyproject.toml` + `uv.lock` (M3). The first
       push carrying this lock needs the Pi **online** — its `uv sync` fetches seven new
       wheels into the cache; offline deploys are clean after that.
-- [ ] **1b — schema:** `mesh_nodes` / `mesh_positions` / `mesh_messages` in `api/db.py`
-      (M4), with indexes on `(node_num, timestamp)` + `last_heard_utc`.
-- [ ] **1c — daemon:** `meshd/listener.py` (name TBD) — `TCPInterface(GPS_MESH_HOST)`,
-      subscribe to receive events (position / nodeinfo / telemetry / text), upsert
-      `mesh_nodes`, append `mesh_positions`, insert `rx` `mesh_messages`. Seed the
-      registry from the node DB served on connect. Reconnect with backoff (mirror the
-      logger's resilience); mark `is_self` for the van node.
-- [ ] **1d — service:** `deploy/mesh-listener.service` enabled-gated (M5) + the
-      post-receive enabled-gated restart stanza.
+- [x] **1b — schema:** `mesh_nodes` / `mesh_positions` / `mesh_messages` in `api/db.py`
+      (M4).
+- [x] **1c — daemon:** `mesh/listener.py` (connection, watchdog, backoff) over
+      `mesh/packets.py` (pure dict → row mapping) and `mesh/store.py` (writes).
+      Smoke-tested against the live node on a throwaway DB: 200-node seed, live
+      telemetry + positions, heartbeat line each minute.
+- [x] **1h (mapping half) — tests:** `tests/test_mesh_packets.py` +
+      `tests/test_mesh_store.py`, synthetic fixtures shaped like captured dicts.
+- [ ] **1d — service:** `deploy/mesh-listener.service` is in the repo (M5). **On the
+      Pi, by hand:** add the enabled-gated restart stanza to the post-receive hook
+      (restart when `mesh/` or the unit changed), then `systemctl enable --now
+      mesh-listener`.
+- [ ] **1j — soak:** after a few days deployed, read the journal for reconnects /
+      watchdog trips and sanity-check row growth before starting 1B.
+
+## Phase 1B — Read path (routes + Map overlay + Systems card)
+
 - [ ] **1e — routes:** `api/routes/mesh.py` — `GET /api/mesh/nodes` (registry + latest
       state, `bbox=`/`start=`/`end=` filters like `/api/drone/flights`),
       `GET /api/mesh/status` (van-node health from the `is_self` row). Read-only.
-- [ ] **1f — Map overlay:** a `mesh.ts` overlay controller + a Layers-panel "Mesh"
+- [ ] **1f — Map overlay:** a `mesh.ts` overlay controller + a Data-layers "Mesh"
       toggle (mirror the drone overlay path), node markers (short name, colored by
       last-heard freshness / SNR), tap → popup (name, hw, battery, SNR, hops, last
       heard).
-- [ ] **1g — Systems card:** van-node mesh health (battery / channel-util / air-util /
-      RSSI / nodes-heard / service state) in `views/Systems.svelte`.
-- [ ] **1h — tests:** packet→row mapping (pure, against captured `--info`/packet
-      fixtures), `/api/mesh/*` route JSON against a temp DB (the `conftest.py` pattern).
-- [ ] **1i — docs:** CLAUDE.md (new section, `/api/mesh/*` endpoints, structure tree,
-      Offline-Constraint note for the `meshtastic` dep), and the device in the
-      network-docs vault (`van-meshtastic.md`, **no keys**) + a memory pointer.
+- [ ] **1g — Systems card:** van-node mesh health (channel-util / air-util / RSSI /
+      nodes-heard / service state) in `views/Systems.svelte` — battery + GPS only
+      once they read real (see traps).
+- [ ] **1h (route half) — tests:** `/api/mesh/*` route JSON against a temp DB (the
+      `conftest.py` pattern).
+- [ ] **1i — docs:** a `.claude/modules/mesh.md` module + CLAUDE.md pointer
+      (`/api/mesh/*`, Offline-Constraint note for the `meshtastic` dep), and the device
+      in the network-docs vault (`van-meshtastic.md`, **no keys**) + a memory pointer.
 
 ## Phase 2 — Active link (DM messaging + position/connectivity polling)
 
@@ -216,8 +271,8 @@ The payoff view — live situational awareness for someone on the trail.
 - [ ] **3a — tracked-hikers panel:** new nav item + route + `views/Mesh.svelte` — per
       tracked node: live position on the map, **last-contact age**, **signal bars**
       (SNR/hops from `mesh_checks`), battery, and the **DM thread** (list + composer,
-      delivery-ACK ticks). Nav grows to 9 — Mesh is the 9th destination (name/icon
-      — M-TAB; Places, Docs, and Drive all landed since this plan's last iteration).
+      delivery-ACK ticks). Mesh is one more nav destination on top of the shell's
+      twelve (name/icon — M-TAB).
 - [ ] **3b — silent-node alarm (M9):** an `alarm_rules` row ("tracked node silent
       > N min") raising `alarm_events` off `last_contact_utc`; surface on the panel +
       Home glance.
@@ -244,14 +299,10 @@ The payoff view — live situational awareness for someone on the trail.
   whether to also support traceroute polls.
 - **M-ALARM — silent-node threshold (M9).** "Tracked node silent > N min" — pick N
   (e.g. 15–30 min) at Phase 3.
-- **M-IPC — send mechanism. PROPOSED (2a):** `mesh_messages` outbox row drained by the
-  daemon (vs. a rigctld-style control socket). Confirm.
 - **M-ADDR — stable node address.** Reserve `192.168.42.179` as a DHCP lease on the van
   router (preferred) vs. rely on the env override / mDNS. Confirm.
 - **M-TAB — nav tab name + icon** for the hiking/messaging surface (e.g. "Mesh" 📡 /
   🕸️ / 💬). Minor; decide at 3a.
-- **Daemon package name** — `meshd/` (peer to `logger/`/`processor/`) vs. another home.
-  Minor.
 
 ## Sibling subsystem: phone-over-IP position tracking
 
