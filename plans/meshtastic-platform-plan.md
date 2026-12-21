@@ -21,8 +21,8 @@
 > command-center UI; telemetry/track-lines/correlation slide to Phase 4.
 >
 > **Iteration 3** (2026-12-20) — M3 approved and the dep added; Phase 1 split into
-> **1A ingest** (schema + daemon + unit + mapping tests — **code landed, not yet
-> deployed**) and **1B read path** (routes + Map overlay + Systems card). Outbox-row
+> **1A ingest** (schema + daemon + unit + mapping tests — **deployed, soaking**)
+> and **1B read path** (routes + Map overlay + Systems card). Outbox-row
 > send IPC and the `mesh/` package name confirmed. Stock firmware on every node;
 > MeshCore is parked (see Eliminated pathways).
 
@@ -205,7 +205,7 @@ Probed the live node (`uvx meshtastic --host 192.168.42.179 --info` + `/json/rep
 - **Security note (not for the repo):** the config dump exposes the node's private key
   and the WiFi PSK — these go in **neither** the repo, the vault, nor memory.
 
-## Phase 1A — Ingest (schema + daemon) — **code landed 2026-12-20, not deployed**
+## Phase 1A — Ingest (schema + daemon) — **deployed 2026-12-20, soaking**
 
 Python only, invisible when deployed: an enabled-gated service writing `mesh_*`
 tables. Deployed first so the reconnect logic soaks against the real node and 1B
@@ -222,12 +222,13 @@ builds against real data.
       telemetry + positions, heartbeat line each minute.
 - [x] **1h (mapping half) — tests:** `tests/test_mesh_packets.py` +
       `tests/test_mesh_store.py`, synthetic fixtures shaped like captured dicts.
-- [ ] **1d — service:** `deploy/mesh-listener.service` is in the repo (M5). **On the
-      Pi, by hand:** add the enabled-gated restart stanza to the post-receive hook
-      (restart when `mesh/` or the unit changed), then `systemctl enable --now
-      mesh-listener`.
+- [x] **1d — service:** `deploy/mesh-listener.service` enabled on the Pi (M5); the
+      post-receive hook has its enabled-gated restart stanza (restarts when `mesh/`
+      or the unit changed — a change to `api/db.py` or `common/` alone does not).
 - [ ] **1j — soak:** after a few days deployed, read the journal for reconnects /
-      watchdog trips and sanity-check row growth before starting 1B.
+      watchdog trips and sanity-check row growth before starting 1B. Known wart:
+      the first connect (2026-12-21T00:00:38Z) predates the `rxTime` fix, so four
+      `mesh_positions` rows and some `last_heard_utc` values carry that instant.
 
 ## Phase 1B — Read path (routes + Map overlay + Systems card)
 
