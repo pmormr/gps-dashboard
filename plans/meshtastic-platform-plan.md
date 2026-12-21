@@ -125,7 +125,8 @@ What the integration delivers (the chosen scope):
   if the node is unreachable). Node host via env (`GPS_MESH_HOST`, default
   `192.168.42.179`); the unit installs via the existing `deploy/*.service` glob, plus
   an enabled-gated restart stanza in the post-receive hook (mirror radio 1i). The
-  node's DHCP lease should be **reserved** so the address is stable (M-ADDR). The
+  node's DHCP lease is **reserved** on van-edge (`van-meshtastic`, `.179`, added
+  2026-12-20; on-box backup `/etc/config/dhcp.bak.20261220`). The
   hook lives on the Pi, not in the repo — the restart stanza is a manual on-Pi edit.
 - **M6 — Privacy / channel.** Receiving positions/telemetry/text and sending text over
   the TCP API need **no** node reconfig (unlike the MQTT path), and we don't enable
@@ -227,8 +228,9 @@ builds against real data.
       or the unit changed — a change to `api/db.py` or `common/` alone does not).
 - [ ] **1j — soak:** after a few days deployed, read the journal for reconnects /
       watchdog trips and sanity-check row growth before starting 1B. Known wart:
-      the first connect (2026-12-21T00:00:38Z) predates the `rxTime` fix, so four
-      `mesh_positions` rows and some `last_heard_utc` values carry that instant.
+      the first connect (2026-12-21T00:00:38Z) predates the `rxTime` fix, so some
+      `last_heard_utc` values carry that instant (the four mis-stamped
+      `mesh_positions` rows were deleted).
 
 ## Phase 1B — Read path (routes + Map overlay + Systems card)
 
@@ -304,8 +306,6 @@ The payoff view — live situational awareness for someone on the trail.
   whether to also support traceroute polls.
 - **M-ALARM — silent-node threshold (M9).** "Tracked node silent > N min" — pick N
   (e.g. 15–30 min) at Phase 3.
-- **M-ADDR — stable node address.** Reserve `192.168.42.179` as a DHCP lease on the van
-  router (preferred) vs. rely on the env override / mDNS. Confirm.
 - **M-TAB — nav tab name + icon** for the hiking/messaging surface (e.g. "Mesh" 📡 /
   🕸️ / 💬). Minor; decide at 3a.
 
