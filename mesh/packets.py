@@ -11,6 +11,10 @@ Two protobuf traps shape the code: zero-valued fields are omitted from the dict
 (an absent ``role`` means ``CLIENT``, an absent ``hopLimit`` means 0), and every
 clock in these dicts is the *sender's* or the *node's*, so a time is used only
 when it is plausible and the Pi's own clock stands in otherwise.
+
+A packet is dated by the node's ``rxTime``, not by when the Pi read it: the node
+queues what it hears while no API client is connected and replays the backlog
+on connect, so arrival time can be an hour or more after the packet was heard.
 """
 
 from __future__ import annotations
@@ -255,7 +259,8 @@ def records_from_packet(packet: Mapping[str, Any], now: datetime) -> PacketRecor
 
     Args:
         packet: A packet dict as the library publishes it on ``meshtastic.receive``.
-        now: The Pi's current time, used as the receive time.
+        now: The Pi's current time — the receive time when the packet carries
+            no plausible ``rxTime``.
 
     Returns:
         The records, or None when the packet names no sender.
@@ -263,7 +268,7 @@ def records_from_packet(packet: Mapping[str, Any], now: datetime) -> PacketRecor
     from_num = _as_int(packet.get('from'))
     if not from_num:
         return None
-    heard_utc = format_canonical(now)
+    heard_utc = epoch_to_canonical(packet.get('rxTime'), now) or format_canonical(now)
     snr = _as_float(packet.get('rxSnr'))
     hops = _hops_away(packet)
     decoded = _as_mapping(packet.get('decoded'))

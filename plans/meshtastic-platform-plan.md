@@ -163,6 +163,10 @@ What the integration delivers (the chosen scope):
 - **The node pushes its own device telemetry to the API about once a minute**, even
   on a silent mesh. That is the staleness watchdog's basis: no data for 5 min means
   the link is dead, not the mesh quiet (off-grid, hours of mesh silence is normal).
+- **The node replays a backlog on connect.** It queues what it hears while no API
+  client is attached and delivers it all at once — over an hour's worth on the first
+  deploy. Packets are therefore dated by the node's `rxTime`, never by arrival; the
+  Pi's clock is only the fallback when `rxTime` is missing or implausible.
 - **The library retries a dropped socket once on its own**, re-downloading the node
   DB; `meshtastic.connection.lost` fires only when that retry fails. Node-DB entries
   arrive on `meshtastic.node.updated` both times, so the seed needs no special path.

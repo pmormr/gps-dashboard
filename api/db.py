@@ -713,8 +713,9 @@ def init_db(conn: sqlite3.Connection) -> None:
         -- from the node's own DB on every connect (first_heard_utc and the two
         -- time series below are the only parts that are not rebuildable).
         -- battery_level is Meshtastic's raw value (101 = externally powered).
-        -- last_heard_utc is the Pi clock for a live packet and the node's clock
-        -- for a seeded row; it and the last_* position only ever move forward.
+        -- last_heard_utc is when the node heard the sender (the node's clock;
+        -- the Pi's when a packet carries none); it and the last_* position
+        -- only ever move forward.
         CREATE TABLE IF NOT EXISTS mesh_nodes (
             node_num          INTEGER PRIMARY KEY,
             node_id           TEXT,
@@ -743,7 +744,7 @@ def init_db(conn: sqlite3.Connection) -> None:
 
         -- Position time series from live packets only (the seed feeds the
         -- registry, not this table). timestamp is the sender's fix time when it
-        -- sent a plausible one, else the Pi's receive time. A repeat of the
+        -- sent a plausible one, else when the node heard it. A repeat of the
         -- node's previous lat/lon is not stored — fixed and precision-truncated
         -- nodes rebroadcast the same point indefinitely. precision_bits is the
         -- channel's position precision (32 = full, 13 ≈ km on public LongFast).

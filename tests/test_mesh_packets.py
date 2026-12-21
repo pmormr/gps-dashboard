@@ -20,6 +20,8 @@ from mesh.packets import (
 NOW = datetime(2026, 12, 20, 22, 30, 0, 500000, tzinfo=UTC)
 NOW_UTC = '2026-12-20T22:30:00.500Z'
 NOW_EPOCH = int(NOW.timestamp())
+RX_EPOCH = NOW_EPOCH - 4800
+RX_UTC = '2026-12-20T21:10:00.000Z'
 
 SELF_NUM = 1130004092
 PEER_NUM = 2349785745
@@ -174,23 +176,43 @@ def test_position_packet_yields_a_row_and_a_node_update() -> None:
     assert (row.lat, row.lon, row.altitude) == (39.8123456, -105.1234567, 506.0)
     assert row.timestamp == '2026-12-20T22:29:55.000Z'
     assert row.snr == -15.75
-    assert records.node.heard_utc == NOW_UTC
+    assert records.node.heard_utc == '2026-12-20T22:30:00.000Z'
     assert records.node.hops_away == 2
     assert records.node.position is not None
     assert records.node.position.timestamp == row.timestamp
     assert records.message is None
 
 
-def test_position_packet_without_fix_time_uses_receive_time() -> None:
-    """A fixed-position node sends no fix time; the Pi's clock dates the row."""
+def test_replayed_packet_is_dated_by_when_the_node_heard_it() -> None:
+    """A backlog packet replayed on connect keeps its original receive time."""
     packet = position_packet()
+    packet['rxTime'] = RX_EPOCH
     del packet['decoded']['position']['time']
 
     records = records_from_packet(packet, NOW)
 
     assert records is not None
+    assert records.node.heard_utc == RX_UTC
     assert records.position is not None
-    assert records.position.timestamp == NOW_UTC
+    assert records.position.timestamp == RX_UTC
+
+
+def test_packet_without_a_plausible_receive_time_uses_the_pi_clock() -> None:
+    """A node with no clock reports rxTime 0 or omits it; the Pi dates the packet."""
+    for rx_time in (None, 0, NOW_EPOCH + 3600):
+        packet = position_packet()
+        del packet['decoded']['position']['time']
+        if rx_time is None:
+            del packet['rxTime']
+        else:
+            packet['rxTime'] = rx_time
+
+        records = records_from_packet(packet, NOW)
+
+        assert records is not None
+        assert records.node.heard_utc == NOW_UTC
+        assert records.position is not None
+        assert records.position.timestamp == NOW_UTC
 
 
 def test_position_packet_at_null_island_is_not_a_position() -> None:
@@ -203,7 +225,7 @@ def test_position_packet_at_null_island_is_not_a_position() -> None:
     assert records is not None
     assert records.position is None
     assert records.node.position is None
-    assert records.node.heard_utc == NOW_UTC
+    assert records.node.heard_utc == '2026-12-20T22:30:00.000Z'
 
 
 def test_own_telemetry_packet_updates_metrics_without_link_fields() -> None:
