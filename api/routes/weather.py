@@ -52,7 +52,7 @@ def weather_frames(layer: str) -> Response:
     """Available frame instants for a layer, newest first.
 
     The animation window is the head of the list (``frames[:N]`` = the recent
-    loop); the full list spans the layer's retention (24 h for radar).
+    loop); the full list spans the layer's retention (14 d for radar).
     ``?window=<hours>`` trims to the trailing window (a float) for a cheap
     recent-only fetch.
 

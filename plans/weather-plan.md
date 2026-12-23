@@ -289,9 +289,11 @@ stops fighting cheap delivery.
 
 ## Locked decisions
 
-1. **Retention:** 24 hours (revised 2026-09-01 from the original 14 days — a
-   radar loop is read near-live; storage was never the ceiling, but the deep
-   archive was dead weight in the scrub UI).
+1. **Retention:** 14 days again (2026-12-23, `plans/data-layers-plan.md` L9 —
+   the playhead inside Map's window gives older radar a use; it was cut to
+   24 hours on 2026-09-01 when the deep archive was dead weight in the scrub
+   UI). The Weather view's own chips still top out at 24 h until that plan's
+   P2 replaces them.
 2. **Render:** MapLibre raster over the shared OSM basemap (consistent look), a
    *separate view*, not a toggle on the main map.
 3. **Best resolution:** yes — native-res export pair per frame beats the single

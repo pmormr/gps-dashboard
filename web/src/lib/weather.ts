@@ -31,11 +31,12 @@ export interface WindowPreset {
  * Playback-window presets. Every window scrubs at native capture granularity
  * (~7 min frames): the scrubber indexes the full frame list, and only a
  * sliding neighborhood around the playhead is loaded as MapLibre sources
- * (LOADED_FRAME_CAP). 24h matches the archive retention (weather/registry.py).
+ * (LOADED_FRAME_CAP). The archive itself keeps 14 days (weather/registry.py);
+ * these chips go away when the shared playhead lands (plans/data-layers-plan.md P2).
  */
 export const WINDOW_PRESETS: readonly WindowPreset[] = [
   { hours: 6, label: '6h', title: 'Scrub the last 6 hours of radar' },
-  { hours: 24, label: '24h', title: 'Scrub the whole 24-hour archive' },
+  { hours: 24, label: '24h', title: 'Scrub the last 24 hours of radar' },
 ]
 
 /**
