@@ -43,6 +43,14 @@ export interface LegendItem {
   color: string
 }
 
+/** A frame layer's time contract (plans/data-layers-plan.md T1). */
+export interface LayerClock {
+  /** Nominal spacing between frames. */
+  cadenceMs: number
+  /** How long a frame stays true after its instant — the layer's physics. */
+  maxAgeMs: number
+}
+
 /** One registry entry. */
 export interface LayerDef {
   id: LayerId
@@ -58,6 +66,8 @@ export interface LayerDef {
   defaultOn: readonly MapViewPath[]
   /** Static legend swatches (dynamic legends are built by the chip itself). */
   legend?: readonly LegendItem[]
+  /** Cadence + max age; present exactly on `frame` layers. */
+  clock?: LayerClock
 }
 
 /** Panel section headings, in display order. */
@@ -153,6 +163,9 @@ export const LAYERS: readonly LayerDef[] = [
     time: 'frame',
     views: ['/weather'],
     defaultOn: ['/weather'],
+    // ~7 min upstream cycles; an echo is stale within a couple of them, so
+    // radar vanishes in capture gaps instead of holding a wrong picture.
+    clock: { cadenceMs: 7 * 60_000, maxAgeMs: 15 * 60_000 },
   },
   {
     id: 'warnings',

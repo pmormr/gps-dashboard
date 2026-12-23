@@ -37,6 +37,10 @@ describe('registry table', () => {
     expect(layersFor('/drive')).toEqual([])
   })
 
+  it('gives a clock to exactly the frame layers', () => {
+    for (const layer of LAYERS) expect(layer.clock != null).toBe(layer.time === 'frame')
+  })
+
   it('looks a layer up by id', () => {
     expect(layerDef('radar').group).toBe('weather')
   })
