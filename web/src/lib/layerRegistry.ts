@@ -29,6 +29,7 @@ export type LayerId =
   | 'radar'
   | 'rain'
   | 'snow'
+  | 'temp'
   | 'warnings'
 
 /** Panel section a layer is listed under, in display order. */
@@ -198,6 +199,16 @@ export const LAYERS: readonly LayerDef[] = [
     ],
   },
   {
+    id: 'temp',
+    label: 'Temperature',
+    icon: '🌡',
+    hint: 'Air temperature · hourly analysis · tap the map for a reading',
+    group: 'weather',
+    time: 'frame',
+    views: ['/map', '/weather'],
+    defaultOn: [],
+  },
+  {
     id: 'snow',
     label: 'Snow depth',
     icon: '❄',
@@ -223,10 +234,11 @@ const BY_ID = new Map<LayerId, LayerDef>(LAYERS.map((l) => [l.id, l]))
 
 /**
  * Frame layers bottom to top: a layer later in the list draws over the ones
- * before it. Snow is ground truth under everything; radar, the fastest
- * signal, stays on top.
+ * before it. Snow is ground truth under everything; temperature, a field
+ * with no gaps, covers what is under it; radar, the fastest signal, stays on
+ * top.
  */
-const FRAME_STACK: readonly LayerId[] = ['snow', 'rain', 'radar']
+const FRAME_STACK: readonly LayerId[] = ['snow', 'rain', 'temp', 'radar']
 
 /** A frame layer's draw slot (0 = bottom). */
 export function deckSlot(id: LayerId): number {

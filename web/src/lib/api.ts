@@ -523,6 +523,35 @@ export function getWeatherLayers(): Promise<WeatherLayers> {
   return getJSON<WeatherLayers>('/api/weather/layers')
 }
 
+/** A value-index layer's value at a point (mirrors /api/weather/<layer>/value). */
+export interface WeatherValue {
+  layer: string
+  frame: number
+  lat: number
+  lon: number
+  /** Null where the frame has no data. */
+  value: number | null
+  unit: string
+}
+
+/**
+ * Read a value-index layer's value at a point from one archived frame.
+ *
+ * @param layer The backend layer id.
+ * @param frame The frame key (epoch-ms) — the frame on screen.
+ * @param lat Latitude in degrees.
+ * @param lon Longitude in degrees.
+ */
+export function getWeatherValue(
+  layer: string,
+  frame: number,
+  lat: number,
+  lon: number,
+): Promise<WeatherValue> {
+  const query = qs({ lat: lat.toFixed(5), lon: lon.toFixed(5), frame: String(frame) })
+  return getJSON<WeatherValue>(`/api/weather/${layer}/value?${query}`)
+}
+
 /** The weather-radar frame index (mirrors /api/weather/<layer>/frames). */
 export interface WeatherFrames {
   layer: string

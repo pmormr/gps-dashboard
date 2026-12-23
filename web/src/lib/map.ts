@@ -555,6 +555,10 @@ export const MapView = (() => {
   // phone/places pattern. Above radar, below the labels.
   let warningsData: FeatureCollection = emptyFC()
   let warningsPopup: Popup | null = null
+  // Taps on bare map (no overlay feature under the point) — what a value
+  // layer answers with a reading — and the popup that reading is shown in.
+  const tapCbs = new Set<(at: { lat: number; lon: number }) => void>()
+  let infoPopup: Popup | null = null
 
   let installing = false // re-entrancy guard for reinstallOverlays
   let rangePopup: Popup | null = null
@@ -1171,6 +1175,42 @@ export const MapView = (() => {
     })
   }
 
+  // A tap is a click that lands on no overlay feature: those have popups of
+  // their own (places, visits, warnings…), and a reading under one of them
+  // would stack two popups. Overlays are the geojson sources plus the
+  // basemap's POI marks.
+  function wireTap(m: MlMap): void {
+    infoPopup = new maplibregl.Popup({ closeButton: true, closeOnClick: true, maxWidth: '240px' })
+    m.on('click', (e) => {
+      if (!tapCbs.size) return
+      const onOverlay = m
+        .queryRenderedFeatures(e.point)
+        .some((f) => f.layer.id === 'pois' || m.getSource(f.source)?.type === 'geojson')
+      if (onOverlay) return
+      for (const cb of tapCbs) cb({ lat: e.lngLat.lat, lon: e.lngLat.lng })
+    })
+  }
+
+  /** Subscribe to taps on bare map (clicks that hit no overlay feature). */
+  function onTap(cb: (at: { lat: number; lon: number }) => void): void {
+    tapCbs.add(cb)
+  }
+
+  /** Unsubscribe a tap callback. */
+  function offTap(cb: (at: { lat: number; lon: number }) => void): void {
+    tapCbs.delete(cb)
+  }
+
+  /** Show the info popup at a point (prebuilt, already-escaped HTML). */
+  function showInfoPopup(at: { lat: number; lon: number }, html: string): void {
+    if (map) infoPopup?.setLngLat([at.lon, at.lat]).setHTML(html).addTo(map)
+  }
+
+  /** Close the info popup. */
+  function hideInfoPopup(): void {
+    infoPopup?.remove()
+  }
+
   function setRotationEnabled(on: boolean): void {
     if (!map) return
     const fns = on ? 'enable' : 'disable'
@@ -1562,6 +1602,7 @@ export const MapView = (() => {
     wirePlaceInteraction(map)
     wirePoisInteraction(map)
     wireWarningsPopup(map)
+    wireTap(map)
     // Dispatch on a microtask: MapLibre fires moveend *synchronously* for
     // no-op camera moves (e.g. re-fitting an unchanged bounds), which would
     // run subscribers inside whatever $effect triggered the move — a
@@ -2141,6 +2182,10 @@ export const MapView = (() => {
     primeDeckFrames,
     deckSwapPending,
     setDeckSlot,
+    onTap,
+    offTap,
+    showInfoPopup,
+    hideInfoPopup,
     getDeckLayerOrder,
     getDeckShownFrame,
     clearDeck,

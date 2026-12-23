@@ -42,12 +42,13 @@ describe('registry table', () => {
   })
 
   it('marks the raster weather layers as the frame layers', () => {
-    expect(LAYERS.filter(isFrameLayer).map((l) => l.id)).toEqual(['radar', 'rain', 'snow'])
+    expect(LAYERS.filter(isFrameLayer).map((l) => l.id)).toEqual(['radar', 'rain', 'temp', 'snow'])
   })
 
   it('stacks snow under rain under radar', () => {
     expect(deckSlot('snow')).toBeLessThan(deckSlot('rain'))
-    expect(deckSlot('rain')).toBeLessThan(deckSlot('radar'))
+    expect(deckSlot('rain')).toBeLessThan(deckSlot('temp'))
+    expect(deckSlot('temp')).toBeLessThan(deckSlot('radar'))
   })
 
   it('draws a layer with variants from the chosen one, the first by default', () => {
@@ -109,6 +110,7 @@ describe('per-view sets', () => {
     expect(layersFor('/weather').map((l) => l.id)).toEqual([
       'radar',
       'rain',
+      'temp',
       'snow',
       'warnings',
     ])

@@ -1,9 +1,10 @@
 # Data layers plan — one layer system, one panel, one time window + playhead
 
 **Status:** P0–P3 **deployed 2026-12-23** (main `53cfa70c`, both remotes);
-**P4 in progress** — rain totals + snow depth (P4.1–P4.4) **built, committed,
-not yet pushed**; temperature (P4.5) next. See *Where we are* and *P4
-breakdown*.
+**P4 in progress** — rain totals + snow depth (P4.1–P4.4) **deployed
+2026-12-23** (main `4c3170c0`); observed temperature (P4.5) **built,
+committed, not yet pushed**; forecast temperature (P4.6) next and needs its
+walk. See *Where we are* and *P4 breakdown*.
 Unifies every map overlay (GPS track, phone, drone,
 places, radar, warnings, new weather layers) behind one frontend registry and
 one **Data layers** panel — the move the shared map engine made for maps — and
@@ -430,7 +431,22 @@ archive: stack order snow < rain < radar < warnings, the picker swaps
 archives, legends follow the period. Not checked: an hour roll-over on the
 Pi (the "replaced during capture" refusal is unit-tested only), anything on
 a phone. Seen once: a 502 on a 72 h export — the frame is simply retried on
-the next tick.
+the next tick. Deployed: the Pi's first tick captured all three rain periods.
+
+**P4.5 as built (2026-12-23):** `GribIndexed` + `GribIndexedDriver` (frames =
+the hours inside retention, listed offline; one ranged read per frame through
+the `.idx`), the `temp` layer (z2–z6 over the whole RTMA grid, hourly, 6
+frames per run), and the capture loop's second gate: a source that lists
+offline is skipped only when nothing inside retention is missing, which is
+what refills an off-grid hole. `/api/weather/<layer>/value` +
+`valuetiles.value_at` answer tap-for-value from the archived frame; the
+frontend has the `temp` row (slot between rain and radar), a gradient legend
+from the served `scale`, and the tap popup. Live on the laptop: 4 frames in
+9 s, 1.8 MB each (a month ≈ 1.3 GB); point reads agree with `grib_validate`.
+Once pushed, the Pi backfills the month at 6 frames per 5-minute tick —
+about 10 hours, ~4.4 GB of download. Not measured: the Pi's seconds per frame.
+The newest cycle is tried from 45 min past the hour and logs `FAILED: cycle
+not published` on ticks where it is late — expected noise, one line a tick.
 
 
 Sources re-checked live 2026-12-23:

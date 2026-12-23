@@ -218,11 +218,17 @@ all chrome is idiomatic Svelte, with stores as the seam (UI intent → engine fa
     Picking another variant clears the sibling archives' decks and the row's frame
     list before the new one loads.
   - **Draw order is by slot, not by load order.** `deckSlot(id)` (`FRAME_STACK`:
-    snow < rain < radar) names an invisible anchor layer (`wx-slot-N`) each deck
+    snow < rain < temp < radar) names an invisible anchor layer (`wx-slot-N`) each deck
     inserts its frames under; warnings sit above every slot.
     `__vanos.map.getDeckLayerOrder()` lists the stack for checks.
-  - **Frame-layer legends are served.** `LayerLegends` draws a ramp chip from the
-    raster entry's `legend` (`layerMeta.rasterOf`); it is mounted on Map and Weather.
+  - **Frame-layer legends are served.** `LayerLegends` draws a chip from the raster
+    entry (`layerMeta.rasterOf`): class swatches from `legend`, or — for a
+    value-index layer — a gradient from `scale` (`scaleRamp`, which skips the
+    encoding's clamp-end stops). Mounted on Map and Weather.
+  - **Tap-for-value.** While a layer whose served entry has a `scale` is on, a click
+    on *bare* map (`view.onTap` — clicks over a geojson overlay feature or a basemap
+    POI are left to their own popups) reads `/api/weather/<archive>/value` for the
+    frame on screen and shows it in the engine's info popup.
   - **Off in this view ≠ torn down.** A deck another view loaded is *hidden*
     (`setDeckHidden` — sources and tiles kept), so the Weather round-trip repaints
     instantly; `clearDeck` runs only when the layer is switched off where it was on.

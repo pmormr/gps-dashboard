@@ -8,7 +8,9 @@ import {
   formatBytes,
   frameAgeLabel,
   needsRecenter,
+  scaleRamp,
   sliceRange,
+  valuePopupHtml,
 } from './weather'
 
 /** A history feature active over `[start, end)`. */
@@ -121,5 +123,44 @@ describe('frameAgeLabel', () => {
   it('reads hours + minutes past an hour', () => {
     expect(frameAgeLabel(now - 90 * 60_000, now)).toBe('1h 30m ago')
     expect(frameAgeLabel(now - 120 * 60_000, now)).toBe('2h ago')
+  })
+})
+
+describe('scaleRamp', () => {
+  it('runs between the stops just inside the clamp ends', () => {
+    const ramp = scaleRamp({
+      unit: '°F',
+      offset: 61,
+      stops: [
+        [-60, '#000000'],
+        [-20, '#111111'],
+        [45, '#222222'],
+        [110, '#333333'],
+        [194, '#444444'],
+      ],
+    })
+    expect(ramp.low).toBe(-20)
+    expect(ramp.high).toBe(110)
+    expect(ramp.gradient).toBe(
+      'linear-gradient(to right, #111111 0.0%, #222222 50.0%, #333333 100.0%)',
+    )
+  })
+
+  it('uses every stop of a short scale', () => {
+    const ramp = scaleRamp({ unit: 'in', offset: 1, stops: [[0, '#000000'], [10, '#ffffff']] })
+    expect([ramp.low, ramp.high]).toEqual([0, 10])
+  })
+})
+
+describe('valuePopupHtml', () => {
+  it('shows the reading with its unit, or says there is none', () => {
+    const html = valuePopupHtml([
+      { label: 'Temperature', frame: 0, value: 37, unit: '°F' },
+      { label: 'Other <b>', frame: 0, value: null, unit: 'x' },
+    ])
+    expect(html).toContain('>37 °F<')
+    expect(html).toContain('No data here')
+    expect(html).toContain('Temperature · ')
+    expect(html).toContain('Other &lt;b&gt;')
   })
 })

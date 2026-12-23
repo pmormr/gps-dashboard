@@ -22,7 +22,7 @@
 import type { Feature } from 'geojson'
 import { untrack } from 'svelte'
 
-import { getWeatherFrames } from './api'
+import { getWeatherFrames, getWeatherValue } from './api'
 import { setDroneEnabled } from './drone'
 import { errMsg } from './errors'
 import { nearestIndex } from './frameClock'
@@ -50,6 +50,7 @@ import {
   alertsAt,
   clearWarnings,
   type FrameRange,
+  valuePopupHtml,
   LOADED_FRAME_CAP,
   loadWarningHistory,
   loadWarnings,
@@ -316,6 +317,48 @@ export function mountLayerSync(getView: () => View | undefined, path: MapViewPat
   layerMeta.load()
   for (const def of LAYERS) if (isFrameLayer(def)) mountFrameLayer(getView, path, axis, def)
   mountClock(getView, path, axis)
+
+  // Tap-for-value: while a value-index layer is on (its served entry carries
+  // a scale), a tap on bare map reads the number behind the pixel — from the
+  // frame on screen, so the popup always agrees with the picture.
+  let tapToken = 0
+  $effect(() => {
+    const view = getView()
+    if (!view) return
+    const valued = LAYERS.filter(
+      (l) =>
+        isFrameLayer(l) &&
+        layers.isOn(path, l.id) &&
+        layerMeta.rasterOf(layers.archiveOf(l.id))?.scale != null,
+    )
+    if (!valued.length) return
+    const onTap = (at: { lat: number; lon: number }): void => {
+      const reads = valued.flatMap((def) => {
+        const frame = axis.frameFor(def)
+        return frame == null ? [] : [{ def, frame, archive: layers.archiveOf(def.id) }]
+      })
+      if (!reads.length) return
+      const mine = ++tapToken
+      Promise.all(
+        reads.map(async (r) => {
+          const got = await getWeatherValue(r.archive, r.frame, at.lat, at.lon)
+          return { label: r.def.label, frame: r.frame, value: got.value, unit: got.unit }
+        }),
+      )
+        .then((readings) => {
+          if (mine === tapToken) view.showInfoPopup(at, valuePopupHtml(readings))
+        })
+        .catch(() => {
+          /* a failed read shows nothing — the layer row already says "Unavailable" */
+        })
+    }
+    view.onTap(onTap)
+    return () => {
+      tapToken++
+      view.offTap(onTap)
+      view.hideInfoPopup()
+    }
+  })
 
   // GPS track — the shared track store's window. The camera refits once per
   // window fetch, not per mount: `refit` is consumed here, so returning to a

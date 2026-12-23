@@ -9,6 +9,7 @@
   import { LIVE_COLOR, MODE_COLORS, MODE_LEGEND } from '../lib/phone'
   import { CATEGORY_GROUPS } from '../lib/places'
   import { layerMeta } from '../lib/stores/layerMeta.svelte'
+  import { scaleRamp } from '../lib/weather'
   import { layers } from '../lib/stores/layers.svelte'
   import PoiIcon from './PoiIcon.svelte'
 
@@ -32,6 +33,14 @@
       const stops = layerMeta.rasterOf(layers.archiveOf(l.id))?.legend ?? []
       const variant = l.variants?.find((v) => v.key === layers.variantOf(l.id))
       return stops.length ? [{ layer: l, stops, note: variant?.label }] : []
+    }),
+  )
+
+  /** Enabled value-index layers: their scale as a continuous ramp. */
+  const scales = $derived(
+    LAYERS.filter((l) => isFrameLayer(l) && layers.isOn(path, l.id)).flatMap((l) => {
+      const scale = layerMeta.rasterOf(layers.archiveOf(l.id))?.scale
+      return scale ? [{ layer: l, unit: scale.unit, ramp: scaleRamp(scale) }] : []
     }),
   )
 </script>
@@ -70,5 +79,13 @@
       {/each}
     </span>
     <span class="legend-chip-item">{ramp.stops[ramp.stops.length - 1].label}+</span>
+  </div>
+{/each}
+{#each scales as item (item.layer.id)}
+  <div class="legend-chip" title={item.layer.label}>
+    <span class="legend-chip-icon">{item.layer.icon}</span>
+    <span class="legend-chip-item">{item.ramp.low} {item.unit}</span>
+    <span class="legend-ramp" style:background={item.ramp.gradient}></span>
+    <span class="legend-chip-item">{item.ramp.high} {item.unit}</span>
   </div>
 {/each}

@@ -9,7 +9,13 @@
 
 import type { Feature, FeatureCollection } from 'geojson'
 
-import { getWeatherGeojson, getWeatherHistory, type WeatherGeojson } from './api'
+import {
+  getWeatherGeojson,
+  getWeatherHistory,
+  type WeatherGeojson,
+  type WeatherScale,
+} from './api'
+import { escapeHtml } from './geo'
 import type { MapView as MapViewType } from './map'
 
 type View = typeof MapViewType
@@ -137,6 +143,55 @@ export async function loadWarningHistory(fromMs: number, toMs: number): Promise<
   const mine = ++warningsToken
   const data = await getWeatherHistory('warnings', fromMs, toMs)
   return mine === warningsToken ? data : null
+}
+
+/** One layer's reading at a tapped point. */
+export interface ValueReading {
+  /** The layer's panel label. */
+  label: string
+  /** The frame the reading came from (epoch-ms). */
+  frame: number
+  /** Null where the frame has no data. */
+  value: number | null
+  unit: string
+}
+
+/**
+ * The popup body for a tap on a value layer: the number, then which layer
+ * and frame it was read from.
+ *
+ * @param readings One entry per value layer that had a frame on screen.
+ */
+export function valuePopupHtml(readings: readonly ValueReading[]): string {
+  const rows = readings.map((r) => {
+    const value = r.value == null ? 'No data here' : `${r.value} ${escapeHtml(r.unit)}`
+    const source = `${escapeHtml(r.label)} · ${escapeHtml(frameDateLabel(r.frame))}`
+    return `<div class="wx-alert-event">${value}</div><div class="wx-alert-area">${source}</div>`
+  })
+  return `<div class="wx-alert-popup">${rows.join('')}</div>`
+}
+
+/** A value scale drawn as a CSS gradient, with the values at its two ends. */
+export interface ScaleRamp {
+  gradient: string
+  low: number
+  high: number
+}
+
+/**
+ * A value scale's ramp over its *useful* range. The first and last stops are
+ * the encoding's clamp ends (−60 / 194 °F), far outside anything drawn, so
+ * the ramp runs between the stops just inside them when there are enough.
+ *
+ * @param scale The served scale (`stops` ascending).
+ */
+export function scaleRamp(scale: WeatherScale): ScaleRamp {
+  const stops = scale.stops.length > 3 ? scale.stops.slice(1, -1) : scale.stops
+  const low = stops[0][0]
+  const high = stops[stops.length - 1][0]
+  const span = high - low || 1
+  const parts = stops.map(([value, color]) => `${color} ${(((value - low) / span) * 100).toFixed(1)}%`)
+  return { gradient: `linear-gradient(to right, ${parts.join(', ')})`, low, high }
 }
 
 /** Clear the warnings overlay and cancel any in-flight load. */
