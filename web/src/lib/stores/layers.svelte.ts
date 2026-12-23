@@ -1,9 +1,13 @@
 /**
  * The Layers store — single source of truth for the rail panels: the base
  * map, theme, terrain, label settings and the data-layer toggles. Map-engine
- * state (the engine receives pushes via the panels' change handlers), in
- * contrast to the global Selection axis; a module singleton, so it persists
- * across route remounts.
+ * state (the engine receives pushes via the panels' change handlers and the
+ * layer sync drivers), in contrast to the global Selection axis; a module
+ * singleton, so it persists across route remounts.
+ *
+ * Style is engine-wide; *which data layers are on* is per view — each map
+ * route owns an enabled set over the registry (`layerRegistry.ts`), so a
+ * visit to Weather leaves Map's layers as they were.
  *
  * The engine (map.ts) also tracks base/theme/terrain/exaggeration. Both seed
  * from the persisted style prefs (`mapPrefs.ts`), so on a fresh load the two
@@ -13,6 +17,13 @@
  */
 
 import type { Place } from '../api'
+import {
+  defaultEnabled,
+  type LayerId,
+  layerSetView,
+  type MapViewPath,
+  withLayer,
+} from '../layerRegistry'
 import { ALL_GROUP_KEYS } from '../places'
 import type { BasemapTheme, LabelSettings } from '../labels'
 import {
@@ -39,28 +50,26 @@ class LayersStore {
   labelOffset = $state(boot.labelOffset)
   minorRoads = $state(boot.minorRoads)
 
-  // Drone overlay (a standalone 3D layer, independent of the Selection window).
-  drone = $state(false)
-  droneStatus = $state('')
+  // Enabled data layers, one set per view that owns one (Drive paints Map's —
+  // layerSetView). Sets are replaced, never mutated, so `$state` reacts.
+  // Session-scoped by design: a reload returns every view to its defaults.
+  private enabled = $state<Record<'/map' | '/weather', Set<LayerId>>>({
+    '/map': defaultEnabled('/map'),
+    '/weather': defaultEnabled('/weather'),
+  })
 
-  // Phone-history overlay (Google Timeline import). Unlike drone, it *follows* the
-  // Selection window — Map.svelte refetches it when the window or this toggle changes.
-  phone = $state(false)
-  phoneStatus = $state('')
+  // One status line per layer, written by its sync driver (counts, "Loading…",
+  // errors) and shown under the panel row. Engine-wide: one engine, one paint.
+  status = $state<Partial<Record<LayerId, string>>>({})
 
-  // Phone live-tier overlay (OwnTracks sync). Window-following like phone, plus
-  // a 60 s refresh while on so the latest-fix marker tracks the 5-min sync.
-  phoneLive = $state(false)
-  phoneLiveStatus = $state('')
+  // Radar opacity — a layer control, so it lives with the toggles rather than
+  // in the Weather view.
+  radarOpacity = $state(0.8)
 
-  // Places overlay (the POI tier). Viewport-driven, not time-windowed —
-  // Map.svelte refetches it on map movement while it's on. `placeGroups` is
-  // THE POI category selection (one control by design): the same
-  // category-group chips filter the overlay pins *and* the basemap's own
-  // pois marks. Default all-on — the rank×zoom pin gate (places.ts) and the
-  // tiles' per-feature min_zoom already curb map noise.
-  places = $state(false)
-  placesStatus = $state('')
+  // `placeGroups` is THE POI category selection (one control by design): the
+  // same category-group chips filter the places-layer pins *and* the
+  // basemap's own pois marks. Default all-on — the rank×zoom pin gate
+  // (places.ts) and the tiles' per-feature min_zoom already curb map noise.
   placeGroups = $state<Set<string>>(new Set(ALL_GROUP_KEYS))
   // A zoom queued by another view ("Show on map" in Places) for Map.svelte
   // to consume once the engine is mounted — the engine may not exist yet when
@@ -96,6 +105,17 @@ class LayersStore {
   /** A snapshot of the label settings for applyLabels/reapply. */
   get labelSettings(): LabelSettings {
     return { offset: this.labelOffset, minorRoads: this.minorRoads, theme: this.theme }
+  }
+
+  /** Whether a layer is on for the view (Drive reads Map's set). */
+  isOn(view: MapViewPath, id: LayerId): boolean {
+    return this.enabled[layerSetView(view) as '/map' | '/weather'].has(id)
+  }
+
+  /** Switch a layer for the view; a layer the view doesn't offer is ignored. */
+  setOn(view: MapViewPath, id: LayerId, on: boolean): void {
+    const key = layerSetView(view) as '/map' | '/weather'
+    this.enabled[key] = withLayer(this.enabled[key], key, id, on)
   }
 
   /** Toggle a POI category group (reassigns the Set so $state reacts). */

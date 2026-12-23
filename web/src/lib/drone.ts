@@ -16,6 +16,9 @@ type View = typeof MapViewType
 let cache: DroneFlight[] = []
 let loaded = false
 let overlayReady: Promise<unknown> | null = null
+// Bumped by every call, so an enable still awaiting its fetch when the layer
+// is switched off paints nothing.
+let token = 0
 
 /** Import + register the three.js overlay once (registers itself via setOverlay3D). */
 function ensureOverlay(): Promise<unknown> {
@@ -29,9 +32,11 @@ function flightsLabel(): string {
 
 /**
  * Show or hide the drone overlay. Returns a status string for the panel; throws on a
- * fetch failure (the caller surfaces it). Off is a synchronous clear.
+ * fetch failure (the caller surfaces it). Off is a synchronous clear; a
+ * superseded enable returns '' and paints nothing.
  */
 export async function setDroneEnabled(view: View, on: boolean): Promise<string> {
+  const mine = ++token
   if (!on) {
     view.clearDroneTracks()
     return loaded ? flightsLabel() : ''
@@ -42,6 +47,7 @@ export async function setDroneEnabled(view: View, on: boolean): Promise<string> 
     cache = data.flights ?? []
     loaded = true
   }
+  if (mine !== token) return ''
   view.showDroneTracks(cache)
   return flightsLabel()
 }

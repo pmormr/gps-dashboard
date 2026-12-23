@@ -228,7 +228,7 @@
   // "Show on map": turn the waypoint layer on, queue the zoom (the map engine may
   // not be initialized yet on a cold visit), and navigate.
   function showOnMap(lat: number, lon: number, zoom: number): void {
-    layers.places = true
+    layers.setOn('/map', 'places', true)
     layers.pendingZoom = { lat, lon, zoom }
     router.navigate('/map')
   }

@@ -1,0 +1,220 @@
+/**
+ * The data-layer registry — one entry per map overlay.
+ *
+ * Every overlay the shared map engine can paint (the GPS track, the phone and
+ * drone history, places, the weather layers) is described here once; the Data
+ * layers panel, the per-view enabled sets (`stores/layers.svelte.ts`) and the
+ * sync drivers (`layerSync.svelte.ts`) all read this table instead of
+ * hard-coding a layer. Pure: no MapLibre, no stores, no fetches — the chrome
+ * imports it without pulling the map engine into the main bundle.
+ *
+ * *Which* layers are on is per view, not engine-wide: each map route keeps
+ * its own enabled set, so visiting Weather and coming back leaves Map as it
+ * was (plans/data-layers-plan.md L1).
+ */
+
+/** A route rendered over the shared map engine. */
+export type MapViewPath = '/map' | '/drive' | '/weather'
+
+/** Stable layer ids — store keys, driver keys, panel row keys. */
+export type LayerId =
+  | 'track'
+  | 'stops'
+  | 'phone'
+  | 'phoneLive'
+  | 'drone'
+  | 'places'
+  | 'radar'
+  | 'warnings'
+
+/** Panel section a layer is listed under, in display order. */
+export type LayerGroup = 'van' | 'history' | 'places' | 'weather'
+
+/**
+ * How a layer relates to time: `range` draws everything inside the selection
+ * window, `frame` draws the one frame answering an instant, `viewport`
+ * follows the camera, `static` ignores both.
+ */
+export type TimeModel = 'range' | 'frame' | 'viewport' | 'static'
+
+/** One swatch in a layer's on-map legend chip. */
+export interface LegendItem {
+  label: string
+  color: string
+}
+
+/** One registry entry. */
+export interface LayerDef {
+  id: LayerId
+  label: string
+  icon: string
+  /** One line under the row: source + what the layer follows. */
+  hint: string
+  group: LayerGroup
+  time: TimeModel
+  /** Views whose panel offers the layer. */
+  views: readonly MapViewPath[]
+  /** Views where the layer starts enabled. */
+  defaultOn: readonly MapViewPath[]
+  /** Static legend swatches (dynamic legends are built by the chip itself). */
+  legend?: readonly LegendItem[]
+}
+
+/** Panel section headings, in display order. */
+export const LAYER_GROUPS: readonly { key: LayerGroup; label: string }[] = [
+  { key: 'van', label: 'Van' },
+  { key: 'history', label: 'History' },
+  { key: 'places', label: 'Places' },
+  { key: 'weather', label: 'Weather' },
+]
+
+/**
+ * Drone legend swatches, by airframe. Mirrors `DRONE_COLORS` in map.ts, which
+ * keys the same colors by DJI model code.
+ */
+export const DRONE_LEGEND: readonly LegendItem[] = [
+  { label: 'Mini 5 Pro', color: '#a855f7' },
+  { label: 'Avata 2', color: '#f97316' },
+  { label: 'Neo', color: '#ec4899' },
+]
+
+/**
+ * The registry. Radar is Weather-only until the time-window playhead exists:
+ * its frames are driven by the Weather view's own scrubber.
+ */
+export const LAYERS: readonly LayerDef[] = [
+  {
+    id: 'track',
+    label: 'GPS track',
+    icon: '🛰',
+    hint: 'The van’s trail · follows the time window',
+    group: 'van',
+    time: 'range',
+    views: ['/map'],
+    defaultOn: ['/map'],
+  },
+  {
+    id: 'stops',
+    label: 'Stops',
+    icon: '⏸',
+    hint: 'Dwell dots on the trail',
+    group: 'van',
+    time: 'range',
+    views: ['/map'],
+    defaultOn: ['/map'],
+  },
+  {
+    id: 'phone',
+    label: 'Phone track',
+    icon: '📱',
+    hint: 'Google Timeline · follows the time window · colored by mode',
+    group: 'history',
+    time: 'range',
+    views: ['/map'],
+    defaultOn: [],
+  },
+  {
+    id: 'phoneLive',
+    label: 'Phone live',
+    icon: '📍',
+    hint: 'OwnTracks · follows the time window · ringed dot = latest fix',
+    group: 'history',
+    time: 'range',
+    views: ['/map'],
+    defaultOn: [],
+  },
+  {
+    id: 'drone',
+    label: 'Drone flights',
+    icon: '🚁',
+    hint: 'Every flight, as floating 3D tracks',
+    group: 'history',
+    time: 'static',
+    views: ['/map'],
+    defaultOn: [],
+    legend: DRONE_LEGEND,
+  },
+  {
+    id: 'places',
+    label: 'Places',
+    icon: '🏞',
+    hint: 'POIs (NPS · federal · OSM) · follows the map view · more pins as you zoom',
+    group: 'places',
+    time: 'viewport',
+    views: ['/map'],
+    defaultOn: [],
+  },
+  {
+    id: 'radar',
+    label: 'Radar',
+    icon: '🌧',
+    hint: 'Base reflectivity · scrubbed by the Weather clock',
+    group: 'weather',
+    time: 'frame',
+    views: ['/weather'],
+    defaultOn: ['/weather'],
+  },
+  {
+    id: 'warnings',
+    label: 'Watches & warnings',
+    icon: '⚠',
+    hint: 'NWS storm-based polygons · latest snapshot',
+    group: 'weather',
+    time: 'static',
+    views: ['/map', '/weather'],
+    defaultOn: ['/weather'],
+  },
+]
+
+const BY_ID = new Map<LayerId, LayerDef>(LAYERS.map((l) => [l.id, l]))
+
+/** Look a layer up by id. */
+export function layerDef(id: LayerId): LayerDef {
+  return BY_ID.get(id)!
+}
+
+/** The layers a view's panel offers, in registry order. */
+export function layersFor(view: MapViewPath): LayerDef[] {
+  return LAYERS.filter((l) => l.views.includes(view))
+}
+
+/** The panel sections a view shows: each non-empty group with its layers. */
+export function groupedLayersFor(
+  view: MapViewPath,
+): { key: LayerGroup; label: string; layers: LayerDef[] }[] {
+  const offered = layersFor(view)
+  return LAYER_GROUPS.map((g) => ({
+    ...g,
+    layers: offered.filter((l) => l.group === g.key),
+  })).filter((g) => g.layers.length > 0)
+}
+
+/** A view's starting enabled set. */
+export function defaultEnabled(view: MapViewPath): Set<LayerId> {
+  return new Set(LAYERS.filter((l) => l.defaultOn.includes(view)).map((l) => l.id))
+}
+
+/**
+ * The view whose enabled set a route paints. Drive owns no set: it is the
+ * Map's layers under a follow camera, so it resolves to Map's.
+ */
+export function layerSetView(view: MapViewPath): MapViewPath {
+  return view === '/drive' ? '/map' : view
+}
+
+/**
+ * A copy of `set` with one layer switched. Layers a view does not offer are
+ * ignored, so a stray toggle can never enable an unsupported layer.
+ */
+export function withLayer(
+  set: ReadonlySet<LayerId>,
+  view: MapViewPath,
+  id: LayerId,
+  on: boolean,
+): Set<LayerId> {
+  const next = new Set(set)
+  if (!layerDef(id).views.includes(view)) return next
+  if (on) next.add(id)
+  else next.delete(id)
+  return next
+}

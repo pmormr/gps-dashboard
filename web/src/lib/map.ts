@@ -404,6 +404,7 @@ export const MapView = (() => {
   let breadcrumbData: FeatureCollection = emptyFC()
   let rangeFeatures: Feature<LineString>[] = []
   let stopFeatures: Feature<Point>[] = []
+  let stopsVisible = true
   let lastTrackPoints: MapPoint[] = []
   // Phone-history overlay: prebuilt GeoJSON (color-by-mode is baked into each
   // feature's `color` by phone.ts, so these layers are domain-free).
@@ -700,6 +701,7 @@ export const MapView = (() => {
           id: 'stop-circle',
           type: 'circle',
           source: 'stops',
+          layout: { visibility: stopsVisible ? 'visible' : 'none' },
           paint: {
             'circle-radius': 5,
             'circle-color': TRACK_COLOR,
@@ -1555,6 +1557,14 @@ export const MapView = (() => {
     setGeoJSON('stops', stopsFC())
   }
 
+  /** Show or hide the stop dots without touching the trail (the Stops layer row). */
+  function setStopsVisible(on: boolean): void {
+    stopsVisible = on
+    if (map?.getLayer('stop-circle')) {
+      map.setLayoutProperty('stop-circle', 'visibility', on ? 'visible' : 'none')
+    }
+  }
+
   function clearAnnotations(): void {
     clearMarkers(pinMarkers)
     rangeFeatures = []
@@ -1792,6 +1802,31 @@ export const MapView = (() => {
     })
   }
 
+  /** The current camera pose (per-view camera memory saves it on leave); null pre-init. */
+  function getCamera(): CameraPose | null {
+    if (!map) return null
+    const c = map.getCenter()
+    return {
+      lat: c.lat,
+      lon: c.lng,
+      bearing: map.getBearing(),
+      pitch: map.getPitch(),
+      zoom: map.getZoom(),
+    }
+  }
+
+  /** Jump (no animation) to a flat, north-up fit of a `[west, south, east, north]` box. */
+  function fitToBox(box: readonly [number, number, number, number]): void {
+    if (!map) return
+    map.fitBounds(
+      [
+        [box[0], box[1]],
+        [box[2], box[3]],
+      ],
+      { padding: 24, bearing: 0, pitch: 0, duration: 0 },
+    )
+  }
+
   /** Ease the camera toward a (partial) pose — view enter/leave transitions. */
   function easeCamera(pose: Partial<CameraPose> & { duration?: number }): void {
     if (!map) return
@@ -1900,6 +1935,7 @@ export const MapView = (() => {
     isInitialized,
     showTrack,
     clearTrack,
+    setStopsVisible,
     fitToTrack,
     zoomTo,
     invalidateSize,
@@ -1944,6 +1980,8 @@ export const MapView = (() => {
     setBreadcrumb,
     clearBreadcrumb,
     setCamera,
+    getCamera,
+    fitToBox,
     easeCamera,
     onUserMove,
     offUserMove,

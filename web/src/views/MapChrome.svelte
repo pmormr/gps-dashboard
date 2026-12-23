@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
 
   import { hookLabels } from '../lib/labels'
+  import type { MapViewPath } from '../lib/layerRegistry'
+  import { mountLayerSync } from '../lib/layerSync.svelte'
   import type { MapView as MapViewType } from '../lib/map'
   import { RAIL_PANELS, type MapChromeDef, type RailPanel } from '../lib/routes'
   import { layers } from '../lib/stores/layers.svelte'
@@ -19,11 +21,17 @@
   // module is already loaded (or loading) by the view; this import resolves
   // to the same cached chunk. The label hook lives here, not in Map, so a
   // fresh load landing on Drive or Weather applies theme-dependent label
-  // settings too.
-  let { chrome }: { chrome: MapChromeDef } = $props()
+  // settings too. The layer sync drivers mount here for the same reason: the
+  // routed view's enabled set is painted by the shell, not by each view.
+  let { chrome, path }: { chrome: MapChromeDef; path: MapViewPath } = $props()
 
   let view = $state<typeof MapViewType | undefined>()
+  // Keyed by route (App), so `path` is fixed for this instance's lifetime.
+  mountLayerSync(() => view, untrack(() => path))
   let openPanel = $state<RailPanel | null>(null)
+  // The dock's measured height: the rail card stops above it instead of
+  // running underneath (the registry-driven Data layers panel is tall).
+  let dockH = $state(0)
   const railLabel = $derived(openPanel ? RAIL_PANELS[openPanel].label : '')
 
   function toggleRail(id: RailPanel): void {
@@ -32,18 +40,26 @@
 
   onMount(() => {
     let cancelled = false
-    import('../lib/map').then((mod) => {
-      if (cancelled) return
-      view = mod.MapView
-      hookLabels(mod.MapView, () => layers.labelSettings)
-    })
+    const route = path
+    Promise.all([import('../lib/mapHost'), import('../lib/map')])
+      .then(async ([host, mod]) => {
+        // Wait for the routed view to show the map on its own camera before
+        // any driver runs (mapHost.whenShown).
+        await host.whenShown(route)
+        return mod
+      })
+      .then((mod) => {
+        if (cancelled) return
+        view = mod.MapView
+        hookLabels(mod.MapView, () => layers.labelSettings)
+      })
     return () => {
       cancelled = true
     }
   })
 </script>
 
-<div class="map-region">
+<div class="map-region" style:--dock-h={chrome.timeDock ? `${dockH + 16}px` : '0px'}>
   <div class="map-rail">
     {#each chrome.rail as id (id)}
       <button
@@ -64,7 +80,7 @@
       </div>
       <div class="rail-card-body">
         {#if openPanel === 'data'}
-          <DataLayers {view} />
+          <DataLayers {view} {path} />
         {:else if openPanel === 'style'}
           <MapStyle {view} />
         {:else if openPanel === 'drive'}
@@ -77,7 +93,7 @@
   {/if}
 
   {#if chrome.timeDock}
-    <div class="tl-overlay">
+    <div class="tl-overlay" bind:offsetHeight={dockH}>
       <TimeDock />
     </div>
   {/if}

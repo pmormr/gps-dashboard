@@ -1,56 +1,26 @@
 <script lang="ts">
-  import { CATEGORY_GROUPS } from '../lib/places'
-  import { errMsg } from '../lib/errors'
-  import { setDroneEnabled } from '../lib/drone'
+  import { groupedLayersFor, type LayerId, type MapViewPath } from '../lib/layerRegistry'
   import { reapply } from '../lib/labels'
   import type { MapView as MapViewType } from '../lib/map'
+  import { CATEGORY_GROUPS } from '../lib/places'
   import { layers } from '../lib/stores/layers.svelte'
   import './layers.css'
   import PoiIcon from './PoiIcon.svelte'
 
-  // The Data-layers rail-panel content: the frequent overlay
-  // toggles — drone flights, phone track, places — plus everything POI: the
-  // category chips and the density slider, one panel for "which POIs, how
-  // many". Map *style* (base/roads/terrain) is a separate rail panel
-  // (MapStyle.svelte); legends live on-map as chips (Map.svelte), shown only
-  // while the layer is on. The rail owns open/close; this is body-only.
-  // `view` is a prop so this never imports map.ts.
-  let { view }: { view?: typeof MapViewType } = $props()
+  // The Data-layers rail-panel content, rendered from the layer registry: one
+  // row per layer the routed view offers (toggle, hint, status), grouped by
+  // section, plus the controls a layer owns — places' category chips and
+  // density, radar's opacity. A toggle only flips the view's enabled set; the
+  // sync drivers (layerSync.svelte.ts) do the fetching and painting. Map
+  // *style* is a separate rail panel (MapStyle.svelte); legends live on-map
+  // as chips (LayerLegends.svelte). The rail owns open/close; this is
+  // body-only. `view` is a prop so this never imports map.ts.
+  let { view, path }: { view?: typeof MapViewType; path: MapViewPath } = $props()
 
-  async function onDrone(e: Event): Promise<void> {
-    const on = (e.currentTarget as HTMLInputElement).checked
-    layers.drone = on
-    if (!view) return
-    if (on) layers.droneStatus = 'Loading…'
-    try {
-      layers.droneStatus = await setDroneEnabled(view, on)
-    } catch (err) {
-      layers.droneStatus = `Error: ${errMsg(err)}`
-    }
-  }
+  const groups = $derived(groupedLayersFor(path))
 
-  // Phone history follows the Selection window, so the toggle only flips the store;
-  // Map.svelte's effect does the windowed fetch/clear and writes phoneStatus.
-  function onPhone(e: Event): void {
-    const on = (e.currentTarget as HTMLInputElement).checked
-    layers.phone = on
-    layers.phoneStatus = on ? 'Loading…' : ''
-  }
-
-  // Phone live (OwnTracks) follows the same store-flip pattern; Map.svelte's
-  // effect owns the fetch plus a 60 s refresh while on.
-  function onPhoneLive(e: Event): void {
-    const on = (e.currentTarget as HTMLInputElement).checked
-    layers.phoneLive = on
-    layers.phoneLiveStatus = on ? 'Loading…' : ''
-  }
-
-  // Places are viewport-driven; like phone, the toggle only flips the store —
-  // Map.svelte's effect does the bbox fetch/clear and writes placesStatus.
-  function onPlaces(e: Event): void {
-    const on = (e.currentTarget as HTMLInputElement).checked
-    layers.places = on
-    layers.placesStatus = on ? 'Loading…' : ''
+  function onToggle(id: LayerId, e: Event): void {
+    layers.setOn(path, id, (e.currentTarget as HTMLInputElement).checked)
   }
 
   function onPlaceGroup(key: string, e: Event): void {
@@ -58,60 +28,71 @@
   }
 
   // The density slider gates the basemap's own marks (labels.ts zoom offset);
-  // the places-overlay pins follow via Map.svelte's effect reading labelOffset.
+  // the places pins follow via the places driver reading labelOffset.
   function onOffset(): void {
     if (view) reapply(view, layers.labelSettings)
   }
 </script>
 
 <div class="layers-panel">
-  <div class="layers-section">
-    <label class="label-check">
-      <input type="checkbox" checked={layers.drone} onchange={onDrone} /> 🚁 Drone flights
-    </label>
-    {#if layers.droneStatus}<p class="label-hint">{layers.droneStatus}</p>{/if}
-  </div>
-  <div class="layers-section">
-    <label class="label-check">
-      <input type="checkbox" checked={layers.phone} onchange={onPhone} /> 📱 Phone track
-    </label>
-    <div class="label-hint">Google Timeline · follows the time window · colored by mode</div>
-    {#if layers.phoneStatus}<p class="label-hint">{layers.phoneStatus}</p>{/if}
-  </div>
-  <div class="layers-section">
-    <label class="label-check">
-      <input type="checkbox" checked={layers.phoneLive} onchange={onPhoneLive} /> 📍 Phone live
-    </label>
-    <div class="label-hint">OwnTracks · follows the time window · ringed dot = latest fix</div>
-    {#if layers.phoneLiveStatus}<p class="label-hint">{layers.phoneLiveStatus}</p>{/if}
-  </div>
-  <div class="layers-section">
-    <label class="label-check">
-      <input type="checkbox" checked={layers.places} onchange={onPlaces} /> 🏞 Places
-    </label>
-    <div class="label-hint">POIs (NPS · federal · OSM) · follows the map view · more pins as you zoom</div>
-    {#if layers.placesStatus}<p class="label-hint">{layers.placesStatus}</p>{/if}
-  </div>
-  <div class="layers-section">
-    <h4>POI categories</h4>
-    <div class="label-hint">one filter: the basemap's own marks + the Places pins</div>
-    <div class="place-kinds">
-      {#each CATEGORY_GROUPS as g (g.key)}
-        <label class="label-check">
-          <input
-            type="checkbox"
-            checked={layers.placeGroups.has(g.key)}
-            onchange={(e) => onPlaceGroup(g.key, e)}
-          />
-          <PoiIcon icon={g.sprite} color={g.color} size={14} />
-          {g.label}
-        </label>
+  {#each groups as group (group.key)}
+    <div class="layers-section">
+      <h4>{group.label}</h4>
+      {#each group.layers as layer (layer.id)}
+        <!-- Stops are dwell dots on the trail: no trail, nothing to show. -->
+        {@const blocked = layer.id === 'stops' && !layers.isOn(path, 'track')}
+        <div class="layer-row">
+          <label class="label-check" class:label-check--off={blocked}>
+            <input
+              type="checkbox"
+              checked={layers.isOn(path, layer.id)}
+              disabled={blocked}
+              onchange={(e) => onToggle(layer.id, e)}
+            />
+            {layer.icon}
+            {layer.label}
+          </label>
+          <div class="label-hint">{layer.hint}</div>
+          {#if layers.status[layer.id]}<p class="label-hint">{layers.status[layer.id]}</p>{/if}
+          {#if layer.id === 'radar'}
+            <div class="label-row">
+              <h4>Opacity <span class="label-val">{Math.round(layers.radarOpacity * 100)}%</span></h4>
+              <input
+                type="range"
+                min="0.2"
+                max="1"
+                step="0.05"
+                bind:value={layers.radarOpacity}
+                aria-label="Radar opacity"
+              />
+            </div>
+          {/if}
+        </div>
       {/each}
+      {#if group.key === 'places'}
+        <div class="layer-row">
+          <h4>POI categories</h4>
+          <div class="label-hint">one filter: the basemap's own marks + the Places pins</div>
+          <div class="place-kinds">
+            {#each CATEGORY_GROUPS as g (g.key)}
+              <label class="label-check">
+                <input
+                  type="checkbox"
+                  checked={layers.placeGroups.has(g.key)}
+                  onchange={(e) => onPlaceGroup(g.key, e)}
+                />
+                <PoiIcon icon={g.sprite} color={g.color} size={14} />
+                {g.label}
+              </label>
+            {/each}
+          </div>
+          <div class="label-row">
+            <h4>POI density <span class="label-val">{layers.labelOffset}</span></h4>
+            <input type="range" min="-4" max="0" step="1" bind:value={layers.labelOffset} oninput={onOffset} />
+            <div class="label-hint">left = POI marks &amp; pins appear earlier / denser</div>
+          </div>
+        </div>
+      {/if}
     </div>
-    <div class="label-row">
-      <h4>POI density <span class="label-val">{layers.labelOffset}</span></h4>
-      <input type="range" min="-4" max="0" step="1" bind:value={layers.labelOffset} oninput={onOffset} />
-      <div class="label-hint">left = POI marks &amp; pins appear earlier / denser</div>
-    </div>
-  </div>
+  {/each}
 </div>

@@ -240,3 +240,26 @@ export function localDate(offsetDays: number): string {
   d.setDate(d.getDate() + offsetDays)
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
+
+/**
+ * The loaded track point nearest a moment — a linear scan, for the one-shot
+ * lookups (annotation pins, a clicked annotation's recentre).
+ *
+ * @param points The loaded window's points.
+ * @param when The moment to match.
+ * @returns The nearest point, or null when none are loaded.
+ */
+export function nearestByTime(points: TrackPoint[], when: Date): TrackPoint | null {
+  if (!points.length) return null
+  const target = when.getTime()
+  let best = points[0]
+  let bestDiff = Math.abs(new Date(best.timestamp).getTime() - target)
+  for (const p of points) {
+    const d = Math.abs(new Date(p.timestamp).getTime() - target)
+    if (d < bestDiff) {
+      best = p
+      bestDiff = d
+    }
+  }
+  return best
+}

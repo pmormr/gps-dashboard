@@ -1,5 +1,7 @@
 import type { Component } from 'svelte'
 
+import type { MapViewPath } from './layerRegistry'
+
 import Places from '../views/Places.svelte'
 import Broadcast from '../views/Broadcast.svelte'
 import Cameras from '../views/Cameras.svelte'
@@ -169,10 +171,11 @@ export interface MapChromeDef {
  * (`App` renders `MapChrome` from this table) rather than re-declared by each
  * map view — engine-wide state gets shell chrome, view-local state stays in the
  * view. Drive keeps its rail short (HUD knobs + style): the column sits where
- * the town-compass marks along the top-right edge would go.
+ * the town-compass marks along the top-right edge would go, and its layer set
+ * is Map's (no Data layers button — plans/data-layers-plan.md L11).
  */
-export const MAP_CHROME: Record<string, MapChromeDef> = {
+export const MAP_CHROME: Record<MapViewPath, MapChromeDef> = {
   '/map': { rail: ['data', 'style', 'inspect'], timeDock: true },
   '/drive': { rail: ['drive', 'style'] },
-  '/weather': { rail: ['style'] },
+  '/weather': { rail: ['data', 'style'] },
 }

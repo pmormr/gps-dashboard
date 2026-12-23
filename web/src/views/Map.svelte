@@ -1,29 +1,12 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte'
-  import { errMsg } from '../lib/errors'
+  import { onMount } from 'svelte'
 
   import { getPointsLatest, lookupPlace } from '../lib/api'
-  import {
-    CATEGORY_GROUPS,
-    clearPlaces,
-    expandGroups,
-    searchResultsToFC,
-    suppressionIds,
-    syncPlaces,
-  } from '../lib/places'
-  import type { TrackPoint } from '../lib/geo'
+  import { searchResultsToFC, suppressionIds } from '../lib/places'
+  import { nearestByTime, type TrackPoint } from '../lib/geo'
   import { decodeFeatureId } from '../lib/icons'
-  import { setPoiCategories, setSuppressedIds } from '../lib/labels'
+  import { setSuppressedIds } from '../lib/labels'
   import type { MapView as MapViewType, BasemapPoiHit } from '../lib/map'
-  import {
-    clearPhone,
-    clearPhoneLive,
-    LIVE_COLOR,
-    MODE_COLORS,
-    MODE_LEGEND,
-    syncPhone,
-    syncPhoneLive,
-  } from '../lib/phone'
   import { annotations } from '../lib/stores/annotations.svelte'
   import { layers } from '../lib/stores/layers.svelte'
   import { selection } from '../lib/stores/selection.svelte'
@@ -33,8 +16,8 @@
   import './places.css'
   import AnnotationForm from './AnnotationForm.svelte'
   import AnnotationsDrawer from './AnnotationsDrawer.svelte'
+  import LayerLegends from './LayerLegends.svelte'
   import PlaceSheet from './PlaceSheet.svelte'
-  import PoiIcon from './PoiIcon.svelte'
 
   // Map view: the persistent engine (mapHost.ts) + the Map-specific Svelte
   // chrome (annotations, ⊕ FAB, legends, place sheet). The engine (map.ts +
@@ -43,8 +26,10 @@
   // the TimeDock overlay are shell-owned — App renders MapChrome beside this
   // view from routes.ts MAP_CHROME — so the same controls reach Drive and
   // Weather. The window fetch lives in the shared track store (driven by the
-  // TimeDock); this view only *renders* it — trail, annotation overlays,
-  // pendingPan. Data-layer overlays follow the singleton `layers` store.
+  // TimeDock). The trail and every registry layer are painted by the shell's
+  // sync drivers (layerSync.svelte.ts); this view adds the Map-only paint on
+  // top — annotation overlays, the search-results set, the hover ghost — and
+  // the queued camera requests.
   let view = $state<typeof MapViewType | undefined>()
   let drawerOpen = $state(false)
 
@@ -78,30 +63,14 @@
     placeStub = { name: hit.name ?? 'Unnamed place', kind: hit.kind, lat: hit.lat, lon: hit.lon }
   }
 
-  // Places overlay: viewport-driven, so map movement (not the time window)
-  // invalidates it. The moveend callback just bumps a revision the sync effect
-  // reads; onMoveEnd's callback set makes the repeated add idempotent.
-  let placesRev = $state(0)
-  function onPlacesMoved(): void {
-    placesRev++
-  }
-
-  // On-map legend chips (swatch colors mirror DRONE_COLORS in map.ts and
-  // MODE_COLORS in phone.ts) — shown only while that layer is on.
-  const DRONE_LEGEND = [
-    { label: 'Mini 5 Pro', color: '#a855f7' },
-    { label: 'Avata 2', color: '#f97316' },
-    { label: 'Neo', color: '#ec4899' },
-  ]
-
   onMount(() => {
     let cancelled = false
     let hide: (() => void) | undefined
     Promise.all([import('../lib/mapHost'), import('../lib/map')]).then(([host, mod]) => {
       if (cancelled) return
       view = mod.MapView
-      host.showMap()
-      hide = host.hideMap
+      host.showMap('/map')
+      hide = () => host.hideMap('/map')
       // Pin taps open the detail sheet (the engine only hands back the row id).
       mod.MapView.onPlaceClick((id) => {
         placeStub = null
@@ -113,100 +82,10 @@
     annotations.reload()
     return () => {
       cancelled = true
-      view?.offMoveEnd(onPlacesMoved)
       view?.clearGhost()
       hide?.()
     }
   })
-
-  // Phone-history overlay follows the global time window: refetch when the window
-  // or the toggle changes (and once `view` lands). `range` is only read while the
-  // layer is on, so an off overlay doesn't refetch on every scrub.
-  $effect(() => {
-    if (!view) return
-    if (!layers.phone) {
-      clearPhone(view)
-      return
-    }
-    const range = selection.range
-    syncPhone(view, range.from.toISOString(), range.to.toISOString())
-      .then((label) => {
-        if (label) layers.phoneStatus = label
-      })
-      .catch((err) => {
-        layers.phoneStatus = `Error: ${errMsg(err)}`
-      })
-  })
-
-  // Phone live-tier overlay: window-following like the history overlay, plus a
-  // 60 s refresh while on so the latest-fix marker tracks the Pi's 5-min pull
-  // (the effect cleanup tears the interval down on toggle-off/window change).
-  $effect(() => {
-    if (!view) return
-    if (!layers.phoneLive) {
-      clearPhoneLive(view)
-      return
-    }
-    const range = selection.range
-    const run = (): void => {
-      syncPhoneLive(view!, range.from.toISOString(), range.to.toISOString())
-        .then((label) => {
-          if (label) layers.phoneLiveStatus = label
-        })
-        .catch((err) => {
-          layers.phoneLiveStatus = `Error: ${errMsg(err)}`
-        })
-    }
-    run()
-    const timer = setInterval(run, 60_000)
-    return () => clearInterval(timer)
-  })
-
-  // The shared POI category selection drives the basemap's own marks too —
-  // independent of the places-overlay toggle (marks are a basemap feature).
-  $effect(() => {
-    if (!view) return
-    setPoiCategories(view, new Set(expandGroups(layers.placeGroups)))
-  })
-
-  // Places overlay follows the *viewport*: refetch when the toggle, the
-  // group filter, the density slider, or the map camera (placesRev) changes —
-  // the rank×zoom pin gate applies inside syncPlaces (shifted by the slider).
-  // Groups/rev/offset are only read while the layer is on, so an off overlay
-  // costs nothing per pan.
-  $effect(() => {
-    if (!view) return
-    if (!layers.places) {
-      view.offMoveEnd(onPlacesMoved)
-      clearPlaces(view)
-      return
-    }
-    view.onMoveEnd(onPlacesMoved)
-    void placesRev
-    const categories = expandGroups(layers.placeGroups)
-    syncPlaces(view, view.getBbox(), view.getZoom(), categories, layers.labelOffset)
-      .then((label) => {
-        if (label) layers.placesStatus = label
-      })
-      .catch((err) => {
-        layers.placesStatus = `Error: ${errMsg(err)}`
-      })
-  })
-
-  function nearestByTime(points: TrackPoint[], when: Date): TrackPoint | null {
-    if (!points.length) return null
-    const target = when.getTime()
-    let best = points[0]
-    let bestDiff = Math.abs(new Date(best.timestamp).getTime() - target)
-    for (const p of points) {
-      const d = Math.abs(new Date(p.timestamp).getTime() - target)
-      if (d < bestDiff) {
-        best = p
-        bestDiff = d
-      }
-    }
-    return best
-  }
 
   /** Nearest loaded point by time — binary search over the canonical (fixed-width
    * ms-UTC, lexicographically ordered) timestamps, cheap enough for hover-rate calls. */
@@ -237,39 +116,10 @@
     else view.clearGhost()
   })
 
-  // Trail follows the shared track store. `refit` is false on live continuations
-  // (the anchor sliding forward) so the camera stays put; a queued destination
-  // zoom (pendingZoom) outranks the refit — the user asked to see a place, not
-  // the trail.
-  $effect(() => {
-    if (!view) return
-    const pts = track.points
-    if (!pts.length) {
-      view.clearTrack()
-      return
-    }
-    // untrack: consuming a queued camera request (pendingZoom/pendingFit →
-    // null) must not re-run this effect — refit is still true then, and the
-    // re-run's fitTo would stomp the animation it just yielded to.
-    view.showTrack(pts, {
-      gaps: track.gaps,
-      fitBounds:
-        track.refit && untrack(() => layers.pendingZoom == null && layers.pendingFit == null),
-    })
-    // A point annotation was just clicked: recentre on its nearest fix now that
-    // the reframed window's points have landed.
-    if (annotations.pendingPan) {
-      const nearest = nearestByTime(pts, annotations.pendingPan)
-      annotations.pendingPan = null
-      if (nearest) view.zoomTo(nearest.lat, nearest.lon, 14)
-    }
-  })
-
   // A zoom queued by the Places view's "Show on map" — consume it once the
-  // engine is up and the window fetch has settled. Defined after the trail
-  // effect on purpose: with the loading gate it makes the destination zoom the
-  // *last* camera move, so the trail's mount-time refit can't snap the camera
-  // back to the trail.
+  // engine is up and the window fetch has settled. The loading gate makes the
+  // destination zoom the *last* camera move, and clearing `refit` stops the
+  // track driver's pending refit from snapping the camera back to the trail.
   $effect(() => {
     if (!view || !layers.pendingZoom || track.loading) return
     const { lat, lon, zoom } = layers.pendingZoom
@@ -345,54 +195,23 @@
     <button class="map-fab" title="Zoom to current location" onclick={zoomToCurrent}>⊕</button>
 
     <!-- On-map legends, visible only while that layer is on. -->
-    {#if layers.drone || layers.phone || layers.phoneLive || layers.places || layers.searchResults}
-      <div class="map-legend-chips">
-        {#if layers.searchResults}
-          <div class="legend-chip legend-chip-results">
-            <span class="legend-chip-icon">🔎</span>
-            <span class="legend-chip-item"
-              ><span class="legend-swatch legend-swatch-results"></span
-              >{layers.searchResultsLabel} · {layers.searchResults.length}</span>
-            <button
-              type="button"
-              class="legend-chip-clear"
-              title="Clear search results"
-              aria-label="Clear search results"
-              onclick={() => (layers.searchResults = null)}>✕</button>
-          </div>
-        {/if}
-        {#if layers.drone}
-          <div class="legend-chip">
-            <span class="legend-chip-icon">🚁</span>
-            {#each DRONE_LEGEND as m (m.label)}
-              <span class="legend-chip-item"><span class="legend-swatch" style:background={m.color}></span>{m.label}</span>
-            {/each}
-          </div>
-        {/if}
-        {#if layers.phone}
-          <div class="legend-chip">
-            <span class="legend-chip-icon">📱</span>
-            {#each MODE_LEGEND as m (m.group)}
-              <span class="legend-chip-item"><span class="legend-swatch" style:background={MODE_COLORS[m.group]}></span>{m.label}</span>
-            {/each}
-          </div>
-        {/if}
-        {#if layers.phoneLive}
-          <div class="legend-chip">
-            <span class="legend-chip-icon">📍</span>
-            <span class="legend-chip-item"><span class="legend-swatch" style:background={LIVE_COLOR}></span>Phone live</span>
-          </div>
-        {/if}
-        {#if layers.places}
-          <div class="legend-chip">
-            <span class="legend-chip-icon">🏞</span>
-            {#each CATEGORY_GROUPS.filter((g) => layers.placeGroups.has(g.key)) as g (g.key)}
-              <span class="legend-chip-item"><PoiIcon icon={g.sprite} color={g.color} size={12} />{g.label}</span>
-            {/each}
-          </div>
-        {/if}
-      </div>
-    {/if}
+    <div class="map-legend-chips">
+      {#if layers.searchResults}
+        <div class="legend-chip legend-chip-results">
+          <span class="legend-chip-icon">🔎</span>
+          <span class="legend-chip-item"
+            ><span class="legend-swatch legend-swatch-results"></span
+            >{layers.searchResultsLabel} · {layers.searchResults.length}</span>
+          <button
+            type="button"
+            class="legend-chip-clear"
+            title="Clear search results"
+            aria-label="Clear search results"
+            onclick={() => (layers.searchResults = null)}>✕</button>
+        </div>
+      {/if}
+      <LayerLegends path="/map" />
+    </div>
   </div>
 
 </div>

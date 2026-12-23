@@ -241,7 +241,15 @@ repo.
   log), fix frontend.md's Drive-rail line (`MAP_CHROME` gives Drive
   `['drive','style']`), update CLAUDE.md's weather/frontend paragraphs.
 
-## P1 breakdown (approved 2026-12-23)
+## P1 breakdown (approved 2026-12-23; built 2026-12-23 — detail in frontend.md)
+
+Built as listed, with three departures: **Drive is passive** — it resolves to
+Map's enabled set and the sync only clears what Map has off, preserving the
+documented "same map, different camera" handoff (its real preset is still an
+open L11 question); **legends** stay in Map's top-left cluster via a shared
+`LayerLegends` component rather than moving to shell chrome (no other view has
+a legend-bearing layer yet); and the warnings layer gained a 5-minute re-read
+while on. Open: on-device check on the Pi/phone after deploy.
 
 Seams found reading the code: Map's overlay effects live in `Map.svelte` and
 only clear on toggle-off, never on unmount — so the history track and any

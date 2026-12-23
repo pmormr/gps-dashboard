@@ -49,13 +49,14 @@ below that — measure via CDP, don't trust narrow screenshots.)
   view-local state stays in the view.** The engine and the `layers`/`selection` stores
   are singletons, so the right icon rail over them (🗂 Data layers · 🎨 Map style · 📊
   Inspect) and the Map's TimeDock overlay are *declared per map route* rather than
-  re-rendered by each view — Map: all three + the dock; Drive and Weather: a single 🎨
-  button (a column would cover the town-compass marks along the top-right edge). Keyed
-  by path, so panels default closed on every route change. The label hook
-  (`hookLabels`) installs here, so a fresh load landing on Drive applies
-  theme-dependent label settings. Views keep their own chrome: Map's annotations / ⊕ /
-  legends, Drive's HUD + compass, Weather's radar panel (a *different* axis — 7-min
-  frames, a loop — kept per-view by design).
+  re-rendered by each view — Map: all three + the dock; Weather: 🗂 + 🎨; Drive: 🧭
+  Drive HUD + 🎨 (kept short — a column would cover the town-compass marks along the
+  top-right edge). Keyed by path, so panels default closed on every route change. The
+  label hook (`hookLabels`) and the **layer sync drivers** (see **Data layers** below)
+  install here, so a fresh load landing on any map view applies label settings and
+  paints that view's layers. Views keep their own chrome: Map's annotations / ⊕ /
+  legends, Drive's HUD + compass, Weather's radar scrubber (a *different* axis — 7-min
+  frames, a loop — until the shared playhead lands, `plans/data-layers-plan.md` P2).
 - **Cross-tab faults** (`web/src/lib/faults.ts`) — `activeFaults(status)` is the one place
   that decides what counts as a fault and how it reads; Home's panels and the Shell's
   fault strip both call it. Shell runs its own 30 s `/api/status` poll so a fault shows on
@@ -92,7 +93,8 @@ below that — measure via CDP, don't trust narrow screenshots.)
   `annotations.svelte.ts` is **axis-level** (named windows: list + jump reachable from Map
   and Trends; only the pin/polyline rendering + `pendingPan` stay map-side).
   `layers.svelte.ts` is the **map-engine state** (base / theme / terrain / labels + the
-  data-layer toggles); its style slice **persists** (`lib/mapPrefs.ts`, versioned
+  data-layer toggles — an **enabled set per view**, `isOn(view, id)` / `setOn`, plus one
+  status line per layer); its style slice **persists** (`lib/mapPrefs.ts`, versioned
   `map-style.v1` — the engine seeds from the same call, so a saved light theme boots
   light with no dark flash; the data-layer toggles are session-scoped by decision) and
   it publishes the basemap **ground** as `data-map-ground` on `<html>` for overlay CSS
@@ -143,7 +145,10 @@ all chrome is idiomatic Svelte, with stores as the seam (UI intent → engine fa
 - **Engine** — `map.ts` is the single `MapView` MapLibre façade (the only module that
   touches MapLibre). `mapHost.ts` keeps the `#map` element **alive across routes** as a
   body-level singleton translated off-screen off-route (never `display:none`, which blanks
-  the WebGL buffer). Basemaps + terrain DEM draping live in **`.claude/modules/basemaps.md`**.
+  the WebGL buffer). One engine is one camera, so the host also keeps a **camera per
+  view** (`cameraMemory.ts`: saved on `hideMap(view)`, restored by `showMap(view)` as a
+  jump; Weather's first visit fits the lower 48; Drive is exempt — its follow loop owns
+  the pose). Basemaps + terrain DEM draping live in **`.claude/modules/basemaps.md`**.
 - **TimeDock** (`TimeDock.svelte` + `TimePicker.svelte`) — the **shared** Selection-axis
   chrome (rendered by Map as the bottom overlay and by Trends above its chart — one
   interaction grammar on one axis): picker trigger, nav cluster (`◀ ⊖ ▶`, `↩` when
@@ -163,9 +168,31 @@ all chrome is idiomatic Svelte, with stores as the seam (UI intent → engine fa
   bands/ticks + the rubber-band. Its axis is the **requested window**, not the data
   extent, and it always renders — an empty window stays navigable. Hover emits
   `track.hoverMs` (the map's ghost dot) + tooltips.
+- **Data layers** — one registry (`lib/layerRegistry.ts`, pure): every overlay is a
+  `LayerDef` (group, time model, the views that offer it, per-view default). *Which
+  layers are on is per view*: Map and Weather each own an enabled set, so a trip to
+  Weather leaves Map as it was. `lib/layerSync.svelte.ts` holds one driver per layer —
+  sync while on for the routed view, clear while off — mounted by `MapChrome`, so
+  entering a view repaints exactly its set and nothing lingers on the keep-alive
+  engine. Map adds only Map-only paint on top (annotation overlays, the search-results
+  set, the hover ghost) and the queued camera requests. Traps:
+  - **Drivers wait on `mapHost.whenShown(view)`.** The track driver's refit is the one
+    driver action that moves the camera; run before the view's camera restore it
+    would be stomped by the restore's jump.
+  - **`track.refit` is consumed by the track driver** — the trail refits once per
+    window fetch, not per mount (a remount refit would discard the remembered camera).
+  - **Drive is passive.** It resolves to Map's set and the sync only *clears* what Map
+    has off; a live places driver would refetch on every frame of the follow loop
+    (each `jumpTo` fires `moveend`).
+  - **Loaders carry supersede tokens** (`phone.ts`, `places.ts`, `drone.ts`,
+    `weather.ts` warnings): a fetch resolving after its layer was cleared must paint
+    nothing, or it resurfaces on the next view.
+  - Radar is still driven by `Weather.svelte` (its frames follow the view's scrubber);
+    the row only gates load/teardown and opacity lives in the `layers` store.
 - **Right icon rail** (shell-owned — `MapChrome.svelte`, see **Map chrome** above) —
   replaces the old floating-panel stack: 🗂 **Data
-  layers** (`DataLayers.svelte`: drone + phone + places toggles, plus **everything
+  layers** (`DataLayers.svelte`, rendered from the layer registry: one row per layer
+  the routed view offers, plus **everything
   POI** — the one category filter *and* the density slider: the group chips +
   `labels.ts` zoom offset govern the basemap's own `pois` marks *and* the
   places overlay together; `layers.placeGroups` is the single selection, the old
@@ -179,8 +206,10 @@ all chrome is idiomatic Svelte, with stores as the seam (UI intent → engine fa
   choice: the Marks panel — the timestrip's drag-to-zoom + Create Range replaced live
   range construction — and the ⛶ viewport filter, a bbox mode on the shared
   `/api/points` fetch judged more confusing than useful; the API's `bbox` param
-  remains.) Drone/phone/places **legends are on-map chips** under the top-left annotations
-  cluster, shown only while that layer is on. Drone: `drone.ts` lazily imports
+  remains.) The desktop card stops above the TimeDock (`--dock-h`, measured by
+  `MapChrome`) and scrolls. Drone/phone/places **legends are on-map chips**
+  (`LayerLegends.svelte`) under the top-left annotations cluster, shown only while that
+  layer is on. Drone: `drone.ts` lazily imports
   `overlay3d.ts` (three.js tracks at MSL); phone: `phone.ts` color-by-mode breadcrumb +
   visit pins, following the window; places: `places.ts` pins (colored circle + the
   unified sprite icon) — **viewport-driven** (moveend refetch, parks-only below z6),
@@ -241,8 +270,9 @@ crawl / 13 highway, ×1.4 labels as of the 2026-07-09 retune).
   restores a flat/north-up camera (60° if the 3D toggle is on). The restore must be an
   **instant jump, never an ease**: Map mounts right after and its first camera command
   `stop()`s any in-flight animation, freezing the pitch mid-restore (the once-shipped
-  stuck-tilted bug). Data layers are left as the user set them — Drive is the same map
-  with a different camera.
+  stuck-tilted bug). The handback covers a next view with no remembered camera;
+  `mapHost` restores one that has. Data layers are Map's set as Map painted it — Drive
+  is the same map with a different camera (see **Data layers**: Drive is passive).
 - **HUD** — a bottom bar (big mph, 16-wind heading + degrees, altitude ft), read from
   the **raw** fix, not the interpolated pose (interpolation would only add display
   lag to numbers).
@@ -488,8 +518,8 @@ crawl / 13 highway, ×1.4 labels as of the 2026-07-09 retune).
   replace if ↩-unwinding feels noisy); multi-source density lanes (phone/drone/OBD ticks);
   the dock on more views (shell-level).
 - **Data-layers continuation** — trail color-by (speed/elevation/
-  sensor channel), sensor overlays on the map, stops-as-a-layer toggle. Built onto
-  `DataLayers.svelte` + the `timestrip.ts` density lane.
+  sensor channel), sensor overlays on the map. Built onto the layer registry + the
+  `timestrip.ts` density lane; the active plan is `plans/data-layers-plan.md`.
 - **Rail + waterway basemap emphasis** (noted 2026-12-22, unscoped) — a basemap variant
   or toggleable overlay that foregrounds railroads and rivers/waterways. Probably
   style-only over the existing vector archive (the Protomaps schema carries rail in

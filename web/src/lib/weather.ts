@@ -111,6 +111,10 @@ export function clearRadar(view: View): void {
   view.clearRadar()
 }
 
+// Bumped by every load and clear, so a fetch that resolves after the layer
+// was cleared (or reloaded) paints nothing — the phone.ts token pattern.
+let warningsToken = 0
+
 /** The result of a warnings load: the rendered set + its snapshot age. */
 export interface WarningsResult {
   count: number
@@ -126,10 +130,13 @@ export interface WarningsResult {
  * @param view The MapView façade.
  * @param nowMs Current time (injected for testability) — features whose
  *   `expires` is at or before this are dropped.
- * @returns The rendered feature count and the snapshot's fetch time.
+ * @returns The rendered feature count and the snapshot's fetch time, or null
+ *   when the load was superseded (nothing painted).
  */
-export async function loadWarnings(view: View, nowMs: number): Promise<WarningsResult> {
+export async function loadWarnings(view: View, nowMs: number): Promise<WarningsResult | null> {
+  const mine = ++warningsToken
   const data = await getWeatherGeojson('warnings')
+  if (mine !== warningsToken) return null
   const features = (data.features ?? []).filter((f) => {
     const expires = f.properties?.expires
     return !expires || Date.parse(String(expires)) > nowMs
@@ -139,8 +146,9 @@ export async function loadWarnings(view: View, nowMs: number): Promise<WarningsR
   return { count: features.length, fetchedAt: data.fetched_at }
 }
 
-/** Clear the warnings overlay. */
+/** Clear the warnings overlay and cancel any in-flight load. */
 export function clearWarnings(view: View): void {
+  warningsToken++
   view.clearWarnings()
 }
 

@@ -141,18 +141,6 @@
   border-color: var(--accent);
   color: var(--text);
 }
-.wx-opacity {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-  color: var(--text-dim);
-  font-size: 0.9rem;
-}
-.wx-opacity input {
-  width: 84px;
-  accent-color: var(--accent);
-}
 
 /* Warning-polygon click popup (a MapLibre popup, styled globally). */
 .wx-alert-popup {

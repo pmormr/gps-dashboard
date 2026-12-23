@@ -57,8 +57,9 @@
   // Drive view: the shared map engine (mapHost.ts) under driving chrome. The
   // live store owns polling + rAF interpolation; this view reacts to its
   // pos/heading and hard-sets the camera each frame (the store's interpolation
-  // is the easing). Data layers (track, drone, phone…) are left as the user
-  // set them — Drive is the same map with a different camera.
+  // is the easing). Data layers (track, drone, phone…) are Map's set as Map
+  // painted it — Drive is the same map with a different camera, and the
+  // shell's layer sync only clears what Map has off (layerSync.svelte.ts).
   let view = $state<typeof MapViewType | undefined>()
   /** A gesture took the camera; follow resumes via the recenter pill. */
   let suspended = $state(false)
@@ -240,8 +241,8 @@
     Promise.all([import('../lib/mapHost'), import('../lib/map')]).then(([host, mod]) => {
       if (cancelled) return
       view = mod.MapView
-      host.showMap()
-      hide = host.hideMap
+      host.showMap('/drive')
+      hide = () => host.hideMap('/drive')
       mod.MapView.onUserMove(onGesture)
       mod.MapView.onLongPress(onLongPress)
       mod.MapView.setLabelScale(LABEL_SCALE)
@@ -309,11 +310,12 @@
         view.clearBreadcrumb()
         view.clearDestination()
         view.setLabelScale(1)
-        // Hand the camera back the way Map expects it: flat north-up (60° if
-        // the 3D toggle is on). Map's own track effect refits on remount.
-        // duration 0 — an animated ease dies here: Map mounts right after and
-        // its first camera command stop()s the in-flight ease, freezing the
-        // pitch mid-restore (~50°). The handoff is off-screen anyway.
+        // Hand the camera back flat north-up (60° if the 3D toggle is on) for
+        // a next view with no remembered camera of its own (mapHost restores
+        // one that has). duration 0 — an animated ease dies here: the next
+        // view mounts right after and its first camera command stop()s the
+        // in-flight ease, freezing the pitch mid-restore (~50°). The handoff
+        // is off-screen anyway.
         view.easeCamera({ pitch: view.getTerrainEnabled() ? 60 : 0, bearing: 0, duration: 0 })
       }
       hide?.()

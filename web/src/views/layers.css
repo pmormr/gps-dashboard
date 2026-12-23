@@ -55,6 +55,14 @@
   accent-color: var(--accent);
 }
 
+.layer-row + .layer-row {
+  margin-top: 8px;
+}
+.label-check--off {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .label-row {
   margin-top: 8px;
 }

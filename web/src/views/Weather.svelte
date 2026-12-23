@@ -1,18 +1,17 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
 
   import { getGpsdLive } from '../lib/api'
   import type { MapView as MapViewType, RadarLoadStats } from '../lib/map'
+  import { layers } from '../lib/stores/layers.svelte'
   import {
     clearRadar,
-    clearWarnings,
     formatBytes,
     frameAgeLabel,
     frameDateLabel,
     frameTimeLabel,
     LOADED_FRAME_CAP,
     loadRadar,
-    loadWarnings,
     needsRecenter,
     PLAYBACK_LOOKAHEAD,
     RECENTER_MARGIN,
@@ -29,8 +28,10 @@
   // loaded as per-frame PMTiles raster sources through the MapView façade
   // (which double-buffers frame swaps, so scrubbing into unloaded archive
   // holds the last frame instead of blanking). This view owns the playback
-  // clock, the neighborhood, and the scrubber/opacity/window chrome. Radar
-  // renders below basemap labels.
+  // clock, the neighborhood, and the scrubber/window chrome; the radar toggle
+  // and opacity are layer controls (Data layers panel, `layers` store), and
+  // the warnings layer is painted by the shell's sync drivers. Radar renders
+  // below basemap labels.
   let view = $state<typeof MapViewType | undefined>()
 
   const SPEEDS = [
@@ -43,13 +44,11 @@
   let index = $state(0)
   let playing = $state(false) // open on "now"; Play animates the loop
   let speedIdx = $state(1)
-  let opacity = $state(0.8)
   let windowHours = $state(6)
   let loading = $state(true)
   let error = $state('')
   let nowMs = $state(Date.now())
-  let warningsOn = $state(true)
-  let warningsCount = $state(0)
+  const radarOn = $derived(layers.isOn('/weather', 'radar'))
   // Tile-load readout, pushed by the instrumented pmtiles protocol (map.ts):
   // pending = radar tile reads in flight, tiles/bytes = downloaded this visit.
   let loadStats = $state<RadarLoadStats>({ pending: 0, tiles: 0, bytes: 0 })
@@ -113,25 +112,6 @@
     index = Math.min(frames.length - 1, Math.max(0, index + delta))
   }
 
-  async function refreshWarnings(): Promise<void> {
-    if (!view) return
-    if (!warningsOn) {
-      clearWarnings(view)
-      warningsCount = 0
-      return
-    }
-    try {
-      warningsCount = (await loadWarnings(view, Date.now())).count
-    } catch {
-      warningsCount = 0
-    }
-  }
-
-  function toggleWarnings(): void {
-    warningsOn = !warningsOn
-    void refreshWarnings()
-  }
-
   async function centerOnVan(): Promise<void> {
     try {
       const fix = await getGpsdLive()
@@ -147,11 +127,9 @@
     Promise.all([import('../lib/mapHost'), import('../lib/map')]).then(([host, mod]) => {
       if (cancelled) return
       view = mod.MapView
-      host.showMap()
-      hide = host.hideMap
+      host.showMap('/weather')
+      hide = () => host.hideMap('/weather')
       view.onRadarLoad(onLoadStats)
-      void loadWindow(windowHours)
-      void refreshWarnings()
     })
     const nowTimer = setInterval(() => (nowMs = Date.now()), 30_000)
     return () => {
@@ -161,10 +139,27 @@
       if (view) {
         view.offRadarLoad(onLoadStats)
         clearRadar(view)
-        clearWarnings(view)
       }
       hide?.()
     }
+  })
+
+  // The radar row gates the whole loop: on loads the window, off tears the
+  // deck down. Untracked: loadWindow reads and writes the playback state this
+  // effect must not subscribe to.
+  $effect(() => {
+    if (!view) return
+    const on = radarOn
+    untrack(() => {
+      if (on) {
+        void loadWindow(windowHours)
+      } else {
+        playing = false
+        frames = []
+        loading = false
+        clearRadar(view!)
+      }
+    })
   })
 
   // Advance the loop while playing. Reads playing/speed/length (not index), so it
@@ -217,13 +212,16 @@
 
   // Push opacity through to the raster layers.
   $effect(() => {
-    view?.setRadarOpacity(opacity)
+    view?.setRadarOpacity(layers.radarOpacity)
   })
 </script>
 
 <div class="map-region">
   <div class="wx-status">
-    {#if loading}
+    {#if !radarOn}
+      <span class="wx-status-line">Radar off</span>
+      <span class="wx-status-sub">Turn it on in Data layers.</span>
+    {:else if loading}
       <span class="wx-status-line">Loading radar…</span>
     {:else if error}
       <span class="wx-status-line wx-status-line--bad">{error}</span>
@@ -316,24 +314,6 @@
           title="Playback speed"
         >
           {SPEEDS[speedIdx].label}
-        </button>
-
-        <label class="wx-opacity" title="Radar opacity">
-          <span aria-hidden="true">◐</span>
-          <input type="range" min="0.2" max="1" step="0.05" bind:value={opacity} aria-label="Radar opacity" />
-        </label>
-
-        <button
-          type="button"
-          class="wx-chip"
-          class:wx-chip--on={warningsOn}
-          onclick={toggleWarnings}
-          aria-label="Toggle watches & warnings"
-          title={warningsOn
-            ? `NWS watches & warnings — ${warningsCount} active (click to hide)`
-            : 'Show NWS watches & warnings'}
-        >
-          ⚠{warningsCount ? ` ${warningsCount}` : ''}
         </button>
 
         <button type="button" class="wx-chip" onclick={centerOnVan} title="Center the map on the van">
