@@ -1,0 +1,174 @@
+# Data layers plan — one layer system, one panel, one time window + playhead
+
+**Status:** shaped 2026-12-22; no code. Execute in a fresh session, walking the
+phases one at a time. Unifies every map overlay (GPS track, phone, drone,
+places, radar, warnings, new weather layers) behind one frontend registry and
+one **Data layers** panel — the move the shared map engine made for maps — and
+grows the weather tier (rain totals, snow depth, temperature history,
+forecast). Weather capture detail stays in `plans/weather-plan.md`; this plan
+owns the layer system, the time model, and the new layer list.
+
+## Where it stands today (the seams)
+
+- Three disjoint overlay worlds: Map's data layers (bespoke fields in
+  `stores/layers.svelte.ts` + hand-written toggles in `DataLayers.svelte` +
+  effects in `Map.svelte`), Weather's view-scoped overlays (torn down on
+  leave), and engine built-ins (track, stops, breadcrumb).
+- `map.ts` hand-installs each overlay (state, install block, post-style-swap
+  re-push, setter, façade export). The radar deck is a singleton: one
+  shown/target frame, one opacity, `RADAR_FRAME_RE` pinned to
+  `/tiles/weather/radar/`.
+- Weather's scrubber is an **index into radar's frame list**, not a time.
+- Backend: `RasterLayer` is radar-shaped (`subset`, `export_max_h`,
+  `ImageServerClient` hard-wired in `fetch_layer`); `VectorLayer` is
+  keep-latest only; no layer-metadata endpoint; one `/data` chunk
+  (`weather_radar`), not one per layer. Routes + the nginx location are
+  already layer-parameterized.
+
+## Decisions (locked unless new facts)
+
+- **L1 — One registry, per-view layer sets.** A single frontend layer registry
+  describes every layer (render kind, time model, fetch driver, controls,
+  legend, z-slot). *Which layers are on* is per view, not engine-wide: each map
+  route keeps its own enabled set (and camera), so popping to Weather and back
+  leaves Map/Drive as they were.
+- **L2 — Weather is a preset tab.** `/weather` stays as a shortcut: the same
+  engine + panel with the weather layers on and the weather clock as its dock.
+  Supersedes weather-plan locked decision 2 ("a separate view, not a toggle on
+  the main map") — weather layers become toggleable on Map and Drive too.
+- **L3 — No cap on animated rasters.** Any number may be enabled; heavy
+  selections load slowly, never skip. The hold-don't-skip gate generalizes: the
+  clock advances only when every enabled animated layer's frame has landed.
+- **L4 — Re-key the radar deck, don't rewrite it.** The swap machinery
+  (double-buffer, per-frame drain counters, lookahead, the `isSourceLoaded`
+  and delayed-warm traps in weather-plan) moves to a deck keyed by layer id
+  with its behavior intact.
+- **L5 — Temperature history = RTMA, self-rendered.** Download the observed
+  analysis as GRIB2 and render our own tiles/ramp (user call 2026-12-22;
+  reverses the 2026-07-28 elimination, which stood on "no ready-made map
+  service" — still true, re-verified). Rejected alternative: archiving NDFD's
+  hour-zero frame from the map service (forecast-not-observation, 3-hourly,
+  server colors). Adds a GRIB decode dependency — choice is a P0 spike item,
+  needs sign-off.
+- **L6 — Snow = NOHRSC snow depth, on the ground**, captured daily, long
+  retention (a season of daily frames is small).
+- **L7 — Rail/waterway emphasis is deferred** (frontend.md Deferred) — likely a
+  style-only overlay row once the panel exists.
+
+## Time model (locked 2026-12-22)
+
+**One window, one playhead inside it** (user's framing, adopted over the first
+draft's separate weather clock with its own span):
+
+- **Time window** = a *range* — today's Selection. Range layers (track, phone,
+  drone) draw everything inside it at once.
+- **Playhead** (the animation axis) = an *instant* `t` inside that same
+  window. Frame layers (radar, temperature, snow, forecast…) draw the one frame
+  that answers "what was/will be true at `t`". Play animates `t` across the
+  window; parked, it sits at the window's end (now, when live).
+
+Because the playhead lives inside the window, "the weather when I drove this"
+needs no separate linked mode — pick last week's window on Map and scrub.
+
+Rules ("clock" below = the playhead):
+
+- **T1 — Layer time contract.** Every clocked layer exposes its sorted frame
+  instants, a nominal cadence, and a `maxAge`. `resolve(t)` = newest frame
+  `≤ t` if `t − frame ≤ maxAge`, else nothing. `maxAge` carries the physics:
+  radar ~15 min (vanishes in gaps and in the future), temp ~90 min, snow ~48 h
+  (holds into tomorrow). Forecast frames resolve by valid time.
+- **T2 — Gaps are gaps, and say so** (locked). Scrub/play is strict: a hole in
+  the data renders nothing. Three states must read differently — *loading*
+  (frame exists, tiles in flight), *no data captured* (an intentional gap:
+  coverage-lane hole + an on-map note such as "no radar captured
+  14:10–17:30"), and *failed* (frame exists, load errored). Live mode is the
+  one exception: each layer shows its newest frame regardless of `maxAge`,
+  with an age label — off-grid, stale-but-labelled beats blank.
+- **T3 — Observed + forecast are one layer where both exist.** Temperature =
+  RTMA left of now, forecast right of now; rain = QPE totals left, forecast
+  amounts right. Same ramp both sides (argues for self-rendering forecast
+  grids through the L5 GRIB path instead of the server-colored forecast WMS).
+- **T4 — Stepping follows a lead layer.** The scrubber is a continuous time
+  axis; ‹ › and Play step through the frames of the finest-cadence enabled
+  layer; the rest follow via `resolve`. Per-layer coverage lanes on the
+  scrubber show holes and the now seam.
+- **T5 — Accumulation period is a layer option, not the clock.** Clock picks
+  "ending at `t`"; the row's picker picks 1 h / 24 h / 72 h.
+- **T6 — The playhead lives in the TimeDock.** Map's dock gains the playhead +
+  play/step controls (the timestrip's hover cursor / ghost dot is the seed);
+  Weather uses the same dock. Drive has no dock — its playhead is pinned to
+  live.
+- **T7 — Warnings become clock-aware** via a rolling feature store (dedup by
+  alert id, filter `onset ≤ t < expires`) instead of keep-latest.
+- **T8 — The window is per view.** `selection` is a
+  global singleton today (Map + Trends share it by design). Weather's preset
+  needs its own window (trailing 6 h, live) or a visit would either clobber
+  Map's window or show radar for last month. Map + Trends keep sharing one;
+  Weather holds its own instance of the same store class.
+- **T9 — Windows may end after now.** Forecast needs
+  `to > now`; the store's `last` mode ends at now today. A forecast
+  reach (off / 24 h / 3 d / 7 d) that extends the window's right edge when a
+  forecast layer is on; window presets stay the existing chips (15 m…30 d).
+
+## Open questions (ask before the phase that needs them)
+
+- **Temperature history retention** — how far back (frames are small; weeks
+  to months is plausible). Drives P4 and whether backfill matters.
+- **Radar retention** — cut 14 d → 24 h on 2026-09-01 because deep history was
+  dead weight in a radar-only scrubber. With the playhead inside Map's
+  window, older radar now has a use ("the storm I drove through last
+  week"). Revisit or keep 24 h.
+- **Forecast v1 set** — which forecast layers first (temp, wind/gust,
+  precip amount, snow amount, sky).
+- **Drive's rail** — `MAP_CHROME` keeps it short on purpose (the column
+  covers the town-compass marks). Does Drive get the Data layers button, or
+  a fixed preset edited from Map?
+- **GRIB dependency** — P0 proposes one; needs sign-off before it lands.
+
+## Weather layers (sources checked live 2026-12-22)
+
+| Layer | Source | Notes |
+|---|---|---|
+| Rain totals | MRMS QPE ImageServer (`raster/…/obs/mrms_qpe`), `idp_subset='conus_QPE_{01H…72H}'` | Radar's pipeline; no time dimension — frame key = `idp_filedate`. First new layer (cheapest proof). |
+| Snow depth | `raster/…/snow/NOHRSC_Snow_Analysis` MapServer (depth + SWE) | Daily; native SR 4269 → MapServer `export` variant. |
+| Temperature (observed) | RTMA 2.5 km GRIB2 (NOMADS / NOAA open-data bucket) | L5. Hourly. Verify whether the bucket allows backfilling off-grid gaps. |
+| Forecast | NWS digital forecast WMS `digital.weather.gov/ndfd.conus/wms` (219 layers: temp, wind speed/gust, sky, PoP12, QPF, snow amount, ice) — or the same NDFD grids as GRIB2 through the L5 path | WMS answered; no image pulled, time handling unverified. Keep-latest issuance, "issued N ago" label. |
+| Forecast (vector) | `vector/…/precip/wpc_qpf`, `wpc_prob_winter_precip`, SPC outlooks | Existence checked, freshness not. |
+
+Corrections to weather-plan's candidate list: the mapservices hub's NDFD
+folder holds **only** `NDFD_temp` (temp / apparent temp / RH 0–24 h, max/min
+day 1–3; its service-level `timeExtent` is stale — the footprint catalog's
+`idp_issueddate`/`idp_validtime` is the truth). nowcoast has no air-temp or
+precip layers. Iowa Mesonet's OGC services carry MRMS precip + GOES + NEXRAD,
+no temperature.
+
+## Phases (walk one at a time)
+
+- **P0 — Spikes.** (a) GRIB path: decoder choice (system `gdal-bin` doing
+  decode + reprojection to 3857 vs `eccodes`/`cfgrib` vs `wgrib2`; no numpy in
+  the project today), RTMA fetch surface + backfill, tiles-as-colors vs
+  value-encoded tiles (own ramp client-side, tap-for-value). (b) Forecast:
+  WMS vs GRIB (T3). (c) Browser cache: do range reads of weather frames hit
+  the HTTP cache on the phone/laptop browsers actually used (nginx already
+  sends 1 y immutable; pmtiles.js uses the default cache except Chrome on
+  Windows). (d) Confirm the shared camera leaks between map views today
+  (`mapHost.ts` only shows/hides).
+- **P1 — Frontend layer registry + unified Data layers panel**, wrapping the
+  existing layers unchanged underneath (track, stops, phone, phone-live,
+  drone, places, radar, warnings). Per-view enabled sets + camera memory (L1).
+  Absorbs frontend.md's "Data-layers continuation" (stops-as-a-layer; trail
+  color-by stays deferred).
+- **P2 — Playhead + keyed raster deck.** Time-based playhead in the TimeDock
+  (T1–T6, T8–T9), deck keyed by layer id (L4), decks stay resident while a view is hidden so
+  the Weather round-trip is instant, generalized hold-don't-skip (L3). Weather
+  tab becomes the preset (L2).
+- **P3 — Backend seams.** Fetch-variant per source kind (ImageServer-time,
+  ImageServer-catalog, MapServer-export, WMS, GRIB), retention in hours,
+  `/api/weather/layers` metadata (label, legend, cadence, maxAge,
+  attribution), per-layer `/data` chunks, the rolling vector store (T7).
+- **P4 — Layers**, in order: rain totals → snow depth → temperature (RTMA) →
+  forecast.
+- **P5 — Docs.** Fold landed weather state into `.claude/modules/weather.md`,
+  trim `weather-plan.md` (stale "2-week archive" wording, landed P0–P4 build
+  log), fix frontend.md's Drive-rail line (`MAP_CHROME` gives Drive
+  `['drive','style']`), update CLAUDE.md's weather/frontend paragraphs.

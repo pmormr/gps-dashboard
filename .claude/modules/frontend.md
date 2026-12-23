@@ -490,6 +490,11 @@ crawl / 13 highway, ×1.4 labels as of the 2026-07-09 retune).
 - **Data-layers continuation** — trail color-by (speed/elevation/
   sensor channel), sensor overlays on the map, stops-as-a-layer toggle. Built onto
   `DataLayers.svelte` + the `timestrip.ts` density lane.
+- **Rail + waterway basemap emphasis** (noted 2026-12-22, unscoped) — a basemap variant
+  or toggleable overlay that foregrounds railroads and rivers/waterways. Probably
+  style-only over the existing vector archive (the Protomaps schema carries rail in
+  `roads` and waterway lines in `water` — unverified against the served v4 archive), so
+  no new tile data; a natural row in a unified data-layers panel.
 - **Trends continuation** — true multi-axis (>2 units) / per-series axis assignment
   beyond unit-grouping; server-side preset persistence (a small table) only if syncing
   presets across devices proves worth it. Known benign quirk: a TimePicker window change
@@ -515,5 +520,11 @@ crawl / 13 highway, ×1.4 labels as of the 2026-07-09 retune).
   low-speed heading from the IMU compass (`plans/motion-imu-plan.md` Phase 1 — the
   v1 answer is the speed gate); annotation destinations (resolve a time range to a
   representative point — annotations have no coordinates, deferred until missed).
+- **Drive readability ideas** (noted 2026-12-22, unscoped) — (1) street names near the
+  van render larger than those further out, so the roads you are about to reach are
+  readable at a glance; (2) Drive label text goes up overall (today's
+  `setLabelScale(LABEL_SCALE)` is too small); (3) more POI icons at low speed / close
+  zoom, so pulling into a town starts surfacing what is around (the label-density
+  offset is a fixed setting today, not speed-aware).
 - Richer trail rendering (direction chevrons, head dot); per-annotation elevation/speed
   charts.
