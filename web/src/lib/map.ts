@@ -17,7 +17,7 @@ import maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import type { Feature, FeatureCollection, LineString, Point } from 'geojson'
 import type { GeoJSONSource, Map as MlMap, Marker, Popup } from 'maplibre-gl'
-import { Protocol } from 'pmtiles'
+import { FetchSource, PMTiles, Protocol } from 'pmtiles'
 
 import {
   emptyFC,
@@ -190,8 +190,56 @@ function frameTileFinished(ref: FrameRef | null, bytes: number): void {
   }
   notifyDeckLoad()
 }
+/**
+ * A pmtiles fetch source that refuses a short range read.
+ *
+ * The browser's HTTP cache can replay a range read that was aborted
+ * mid-download — full-length `Content-Length`, truncated body — and every
+ * camera move or frame swap aborts reads. The truncated bytes then fail to
+ * decode (a blank radar tile; ~1 read in 400 during loop playback) and, with
+ * the archives served `immutable`, stay cached. A body shorter than the range
+ * asked for is refetched once past the cache, which also repairs the entry.
+ */
+class CheckedFetchSource extends FetchSource {
+  /** Read a byte range, retrying past the HTTP cache when the body comes back short. */
+  override async getBytes(
+    offset: number,
+    length: number,
+    signal?: AbortSignal,
+    etag?: string,
+  ): ReturnType<FetchSource['getBytes']> {
+    const resp = await super.getBytes(offset, length, signal, etag)
+    // The header probe at offset 0 legitimately runs past the end of an
+    // archive smaller than the probe.
+    if (offset === 0 || resp.data.byteLength >= length) return resp
+    const fresh = await fetch(this.url, {
+      signal,
+      cache: 'reload',
+      headers: { range: `bytes=${offset}-${offset + length - 1}` },
+    })
+    if (!fresh.ok) throw new Error(`Bad response code: ${fresh.status}`)
+    const data = await fresh.arrayBuffer()
+    if (data.byteLength < length) throw new Error(`Short range read from ${this.url}`)
+    return { ...resp, data }
+  }
+}
+
+const PMTILES_TILE_RE = /^pmtiles:\/\/(.+)\/\d+\/\d+\/\d+/
+
+/** The archive URL a pmtiles:// request addresses (the protocol's own key). */
+function archiveUrlOf(params: { type?: string; url: string }): string | null {
+  if (params.type === 'json') return params.url.slice('pmtiles://'.length)
+  return PMTILES_TILE_RE.exec(params.url)?.[1] ?? null
+}
+
 const pmtilesProtocol = new Protocol()
 maplibregl.addProtocol('pmtiles', (params, abortController) => {
+  // Open every archive through the checked source (the protocol would
+  // otherwise create a plain FetchSource on first use).
+  const archive = archiveUrlOf(params)
+  if (archive && !pmtilesProtocol.get(archive)) {
+    pmtilesProtocol.add(new PMTiles(new CheckedFetchSource(archive)))
+  }
   const counted = params.type !== 'json' && params.url.includes('/tiles/weather/')
   const ref = counted ? frameRefOf(params.url) : null
   if (counted) frameTileStarted(ref)
