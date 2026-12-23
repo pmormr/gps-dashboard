@@ -19,7 +19,7 @@ def test_master_grid_dims():
 
 def test_strip_specs_abut_and_cover():
     grid = mosaic.master_grid(RADAR)
-    specs = mosaic.strip_specs(grid, RADAR.export_max_h)
+    specs = mosaic.strip_specs(grid, RADAR.source.export_max_h)
     # 5888 / 4100 -> 2 strips
     assert len(specs) == 2
     # Pixel heights sum to the master height, no gap/overlap.

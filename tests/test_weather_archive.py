@@ -6,6 +6,8 @@ port of), and the retention helpers are pinned as pure math plus a disk prune.
 """
 
 import io
+from dataclasses import replace
+from datetime import timedelta
 
 import pytest
 from PIL import Image
@@ -22,15 +24,18 @@ def archive_root(tmp_path, monkeypatch):
     return tmp_path
 
 
+DAY_MS = 86_400_000
+
+
 def _tile(color) -> Image.Image:
     return Image.new('RGBA', (256, 256), color)
 
 
 def test_select_expired_is_pure():
-    now = 1_000 * archive.DAY_MS  # day 1000
-    keys = [now, now - 5 * archive.DAY_MS, now - 20 * archive.DAY_MS]
-    expired = archive.select_expired(keys, now, retention_days=14)
-    assert expired == [now - 20 * archive.DAY_MS]
+    now = 1_000 * DAY_MS  # day 1000
+    keys = [now, now - 5 * DAY_MS, now - 20 * DAY_MS]
+    expired = archive.select_expired(keys, now, retention=timedelta(days=14))
+    assert expired == [now - 20 * DAY_MS]
 
 
 def test_pack_frame_empty_writes_nothing(archive_root):
@@ -83,11 +88,38 @@ def test_existing_frames_and_span(archive_root):
 
 
 def test_prune_removes_only_expired(archive_root):
-    now = 1_000 * archive.DAY_MS
-    fresh = now - RADAR.retention_days * archive.DAY_MS // 2
-    stale = now - (RADAR.retention_days + 29) * archive.DAY_MS
+    now = 1_000 * DAY_MS
+    fresh = now - archive.duration_ms(RADAR.retention) // 2
+    stale = now - archive.duration_ms(RADAR.retention + timedelta(days=29))
     for key in (fresh, stale):
         archive.pack_frame(RADAR, key, [(8, 40, 90, _tile((1, 1, 1, 255)))])
     removed = archive.prune(RADAR, now)
     assert removed == [stale]
     assert archive.existing_frames(RADAR.id) == {fresh}
+
+
+def test_is_due_when_archive_empty():
+    assert archive.is_due(RADAR, [], now_ms=0)
+
+
+def test_is_due_waits_for_cadence_plus_publish_lag():
+    hourly = replace(RADAR, cadence=timedelta(hours=1), publish_lag=timedelta(minutes=45))
+    newest = 10 * 3_600_000
+    step = archive.duration_ms(timedelta(hours=1, minutes=45))
+    assert not archive.is_due(hourly, [newest - 3_600_000, newest], newest + step - 1)
+    assert archive.is_due(hourly, [newest - 3_600_000, newest], newest + step)
+
+
+def test_value_index_tile_keeps_its_indices(archive_root):
+    """A paletted tile is the data: packing must not renumber its indices."""
+    tile = Image.new('P', (256, 256), 0)
+    tile.putpalette([0, 0, 0] + [10, 20, 30] * 255)
+    tile.paste(93, (0, 0, 128, 256))
+    archive.pack_frame(RADAR, 7, [(6, 12, 24, tile)])
+    with open(registry.frame_path(RADAR.id, 7), 'rb') as f:
+        data = Reader(MmapSource(f)).get(6, 12, 24)
+    out = Image.open(io.BytesIO(data))
+    assert out.mode == 'P'
+    assert out.getpixel((10, 10)) == 93
+    assert out.getpixel((200, 10)) == 0
+    assert out.info['transparency'] == 0

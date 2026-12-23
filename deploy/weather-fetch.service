@@ -1,5 +1,5 @@
 [Unit]
-Description=Weather radar frame capture into the rolling archive
+Description=Weather layer capture into the rolling archive
 After=network-online.target
 Wants=network-online.target
 
@@ -9,14 +9,15 @@ User=pmorgan
 WorkingDirectory=/mnt/nvme/gps-dashboard
 Environment=GPS_WEATHER_ARCHIVE_DIR=/mnt/nvme/cache/weather
 # Background capture must never contend with gps-logger/gps-dashboard for the
-# CPU or the NVMe — it re-runs every 5 min, latency is free. Scales to future
-# registry layers: more capture work stretches the tick, not the Pi.
+# CPU or the NVMe — it re-runs every 5 min, latency is free. More registry
+# layers stretch the tick, not the Pi.
 Nice=10
 CPUWeight=30
 IOWeight=30
-# Capture-while-online, play-offline: every registered layer — the radar rolling
-# archive (grab the new frames in the upstream ~2 h window, prune past the
-# registry retention — 14 d) plus the keep-latest vector layers (warnings). A clean no-op per layer when
-# off-grid — the tool preflights each source and exits 0. The archive is
+# Capture-while-online, play-offline: every registered layer — each raster
+# layer's rolling archive (grab the frames missing on disk, prune past the
+# registry retention) plus the vector layers (warnings). A layer whose next
+# frame isn't due yet is skipped without a request; off-grid is a clean no-op
+# per layer — the tool preflights each source and exits 0. The archive is
 # rebuild-worthless, deliberately outside the DB backup path.
 ExecStart=/mnt/nvme/gps-dashboard/.venv/bin/python -m tools.fetch_weather

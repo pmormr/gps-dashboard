@@ -13,6 +13,7 @@ from __future__ import annotations
 import io
 import os
 from collections.abc import Iterable
+from datetime import timedelta
 
 from PIL import Image
 from pmtiles.tile import Compression, TileType, zxy_to_tileid
@@ -21,22 +22,32 @@ from pmtiles.writer import Writer
 from weather import registry
 from weather.registry import RasterLayer
 
-#: Milliseconds per day (frame keys and retention are epoch-ms).
-DAY_MS = 86_400_000
+
+def duration_ms(span: timedelta) -> int:
+    """A duration in whole milliseconds (frame keys are epoch-ms)."""
+    return round(span.total_seconds() * 1000)
 
 
 def _encode_png(tile: Image.Image) -> bytes:
-    """Encode a tile as a palette PNG8 via FASTOCTREE quantization.
+    """Encode a tile as a palette PNG8.
 
-    Radar carries a small fixed color ramp (plus antialiased edge blends), so
-    256 RGBA palette entries are visually lossless (verified on a live frame:
-    transparent pixels survive exactly; worst-tile color deltas are invisible).
-    Vs the RGBA ``optimize=True`` encode this replaced: ~8× cheaper to encode
-    and ~68% smaller on the wire — the per-frame CPU and the slow-link delivery
-    cost are the same lever.
+    A server-colored (RGBA) tile is quantized with FASTOCTREE: radar carries a
+    small fixed color ramp (plus antialiased edge blends), so 256 RGBA palette
+    entries are visually lossless (verified on a live frame: transparent pixels
+    survive exactly; worst-tile color deltas are invisible). Vs the RGBA
+    ``optimize=True`` encode this replaced: ~8× cheaper to encode and ~68%
+    smaller on the wire — the per-frame CPU and the slow-link delivery cost are
+    the same lever.
+
+    A value-index tile arrives already paletted (mode ``P`` — the index is the
+    value, ``weather/valuetiles.py``) and is written as-is with index 0
+    transparent: quantizing it would renumber the indices and destroy the data.
     """
     buf = io.BytesIO()
-    tile.quantize(colors=256, method=Image.Quantize.FASTOCTREE).save(buf, format='PNG')
+    if tile.mode == 'P':
+        tile.save(buf, format='PNG', transparency=0)
+    else:
+        tile.quantize(colors=256, method=Image.Quantize.FASTOCTREE).save(buf, format='PNG')
     return buf.getvalue()
 
 
@@ -103,19 +114,41 @@ def existing_frames(layer_id: str) -> set[int]:
     return frames
 
 
-def select_expired(frame_keys: Iterable[int], now_ms: int, retention_days: int) -> list[int]:
+def select_expired(frame_keys: Iterable[int], now_ms: int, retention: timedelta) -> list[int]:
     """Frame keys older than the retention window (pure — testable without disk).
 
     Args:
         frame_keys: Candidate frame keys (epoch-ms).
         now_ms: Current time in epoch-ms.
-        retention_days: The rolling-archive window in days.
+        retention: The rolling-archive window.
 
     Returns:
         Expired keys, ascending.
     """
-    cutoff = now_ms - retention_days * DAY_MS
+    cutoff = now_ms - duration_ms(retention)
     return sorted(k for k in frame_keys if k < cutoff)
+
+
+def is_due(layer: RasterLayer, frame_keys: Iterable[int], now_ms: int) -> bool:
+    """Whether a layer's next frame can exist upstream yet (pure).
+
+    The fetcher's timer ticks faster than an hourly or daily product
+    publishes; polling such a source every tick is wasted requests. A layer is
+    due once ``newest on disk + cadence + publish_lag`` has passed — always,
+    when nothing is on disk.
+
+    Args:
+        layer: The layer (cadence + publish lag).
+        frame_keys: Frame keys already on disk.
+        now_ms: Current time in epoch-ms.
+
+    Returns:
+        True when the fetcher should poll the source.
+    """
+    newest = max(frame_keys, default=None)
+    if newest is None:
+        return True
+    return newest + duration_ms(layer.cadence + layer.publish_lag) <= now_ms
 
 
 def prune(layer: RasterLayer, now_ms: int) -> list[int]:
@@ -130,7 +163,7 @@ def prune(layer: RasterLayer, now_ms: int) -> list[int]:
     Returns:
         The frame keys removed.
     """
-    expired = select_expired(existing_frames(layer.id), now_ms, layer.retention_days)
+    expired = select_expired(existing_frames(layer.id), now_ms, layer.retention)
     for key in expired:
         registry.frame_path(layer.id, key).unlink(missing_ok=True)
     return expired
