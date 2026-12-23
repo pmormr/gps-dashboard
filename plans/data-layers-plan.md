@@ -1,7 +1,8 @@
 # Data layers plan — one layer system, one panel, one time window + playhead
 
-**Status:** P0–P2 done and **deployed 2026-12-23** (main `4e4a67b2`, both
-remotes); **P3 is next** — see *Where we are* below. Unifies every map overlay (GPS track, phone, drone,
+**Status:** P0–P2 **deployed 2026-12-23**; P3 (backend seams) **built
+2026-12-23, committed, not yet pushed**; **P4 is next** — see *Where we are*.
+Unifies every map overlay (GPS track, phone, drone,
 places, radar, warnings, new weather layers) behind one frontend registry and
 one **Data layers** panel — the move the shared map engine made for maps — and
 grows the weather tier (rain totals, snow depth, temperature history,
@@ -10,74 +11,84 @@ owns the layer system, the time model, and the new layer list.
 
 ## Where we are (handoff, 2026-12-23)
 
-**Live on the Pi:** the layer registry + unified Data layers panel with
-per-view enabled sets and cameras (P1); the time-window playhead, keyed raster
-decks and Weather-as-preset (P2); radar retention back at 14 days (L9); the
-frames route's `start`/`end`; and the truncated-range-read fix. The frontend's
-current state and traps are in `.claude/modules/frontend.md` (*Data layers*,
-*Time axes + playhead*, *Frame layers*) — not repeated here.
+**Live on the Pi (P0–P2):** the layer registry + unified Data layers panel
+with per-view enabled sets and cameras; the time-window playhead, keyed raster
+decks and Weather-as-preset; the frames route's `start`/`end`; the
+truncated-range-read fix. Frontend state and traps are in
+`.claude/modules/frontend.md` (*Data layers*, *Time axes + playhead*, *Frame
+layers*).
 
-**Verified:** full Python + frontend suites green at the push; headless
-Chromium against the deployed Pi build — Weather loop playback in strict
-order with zero skips, Map ↔ Weather ↔ Drive layer sets and cameras, no
-console errors. **Not verified:** anything on a phone or in Safari (P0 c and
-the P1/P2 on-device checks are open), and the 14-day archive has only just
-started filling, so long-window radar scrubbing on Map has little data yet.
+**Built, not deployed (P3)** — the backend as it now stands:
+- `weather/registry.py` — a `RasterLayer` is a common core (bounds, zooms,
+  `cadence` / `max_age` / `retention` as durations, `publish_lag`,
+  `frames_per_run`, optional `scale` + `legend`) naming a **source spec**;
+  `weather/drivers.py` holds one driver per spec kind (`reachable` /
+  `list_frames` / `render`). `tools/fetch_weather.fetch_layer` is the one
+  capture loop: due-gate → preflight → prune → diff → capture ≤ cap → pack.
+  Only `ImageServerTime` (radar) exists.
+- `weather/grib.py` + `lambert.py` + `valuetiles.py` — GRIB2 message →
+  one palette index per point → Mercator pyramid of `P`-mode tiles;
+  `archive.pack_frame` writes a paletted tile as-is. `TEMPERATURE_SCALE` is
+  the shared °F ramp. `tools/grib_validate.py` is the online check.
+- `weather/alerts.py` — the rolling alert history (sidecar SQLite,
+  `<archive>/warnings/history.db`), fed by every warnings fetch.
+- Routes: `/api/weather/layers` (registry metadata), `/api/weather/<layer>/history`
+  (alerts overlapping a span). `/data` gets a chunk per raster layer and per
+  history, generated from the registry.
+- Frontend: frame-layer clocks are served (`layerMeta`), warnings follow the
+  playhead off live.
 
-**Next — P3 (backend seams).** The item list is drafted in *P3 breakdown*
-below and still has to be walked. What P3 has to deliver for P4:
-1. Fix the flagged `pyproject.toml` omission of `weather` (below) before
-   adding modules to that package.
-2. Fetch variants per source kind on the registry — `RasterLayer` is still
-   radar-shaped (`subset`, `export_max_h`, `ImageServerClient` hard-wired in
-   `tools/fetch_weather.py`). P4 needs, in order: ImageServer-catalog (rain
-   totals — frame key = `idp_filedate`), MapServer-export (snow depth), and
-   the GRIB path (temperature — the P0 decoders live only as throwaway
-   spike scripts and must be written properly, with tests: template 5.0
-   unpack, template 5.3 unpack, the Lambert → Mercator mesh warp, PNG8
-   value-index tiles; the P0 results section has every constant and trap).
-3. Retention in hours (temperature keeps a month — L8), per-layer `/data`
-   chunks (today one `weather_radar` chunk).
-4. `/api/weather/layers` metadata (label, legend, cadence, maxAge,
-   attribution) — the frontend registry's `clock` values are constants until
-   this exists.
-5. The rolling vector store for clock-aware warnings (T7); until then the
-   frontend draws warnings only while live.
+**Verified:** Python 1398 + frontend 328 green, ruff + mypy clean. Radar
+through the driver seam vs the pre-refactor code on the same live frame:
+identical tiles and metadata. `grib_validate` live: RTMA terrain at six
+landmarks inside tolerance, NDFD exact against api.weather.gov at 5 cities ×
+3 hours, a rendered forecast frame with clean coastlines. Headless Chromium
+against a local backend with a seeded archive: radar resolves through the
+served clock; scrubbing and playback draw the alerts of each instant; parking
+returns to the live snapshot. **Not verified:** anything on the Pi (P3 is not
+pushed), on a phone, or in Safari (P0 c and the P1/P2 on-device checks are
+still open); the Pi-side timing of the GRIB path (P0 measured 2.4 s/frame
+with the spike code — re-measure with `grib_validate` on the Pi).
 
-**Then P4** (rain totals → snow depth → RTMA temperature → forecast
-temperature with T9's forecast reach) and **P5** (fold landed state into a
-`weather.md` module, trim `weather-plan.md`). On the frontend a new raster
-layer is a registry entry with a `clock`; z-order between decks and a legend
-ramp for value tiles are the two pieces P4 still has to design.
+**After the push, on the Pi:** the first `weather-fetch` tick creates the
+alert store; `/data` should show *Radar archive* and *Watches & warnings
+history*; radar now prunes at 30 d (709 GB free on the NVMe at 19 % used —
+room for the ~35 GB a month of radar takes at today's ~6 MB/frame).
 
-**How this was verified without deploying** (worth reusing): run
-`VITE_API_TARGET=http://192.168.42.178 npx vite --port 5199` in `web/` — the
-dev build with the Pi's live API and tiles — and drive it with
-`playwright-cli`. SPA navigation from `eval`: `history.pushState({}, '',
-'/weather'); dispatchEvent(new PopStateEvent('popstate'))`.
-`window.__vanos.map` exposes `getCamera()`, `getDeckShownFrame('radar')`
-and `deckSwapPending()` for assertions. The dev proxy serves the *deployed*
-API, so a backend change is only exercised after a push.
+**Next — P4 layers**, each a source spec + driver + registry entry + a
+frontend registry row (`time: 'frame'`): rain totals (ImageServer-catalog,
+frame key = `idp_filedate`; T5's period picker) → snow depth
+(MapServer-export) → RTMA temperature (GRIB fetch driver: `.idx` byte range,
+enumerable hourly keys, backfill) → forecast temperature (whole-file fetch
+gated on `Last-Modified`, the latest-issuance retention policy, T9's
+forecast reach). Open design for P4:
+- **Backfill vs the due-gate.** `archive.is_due` skips a layer whose newest
+  frame is current, which also blocks refilling an off-grid hole. An
+  enumerable source (RTMA) needs "due *or* has holes inside retention".
+- **Z-order between decks** and a **legend ramp for value tiles** (the
+  metadata route already serves `scale`; radar's `legend` is empty — the
+  ImageServer's own swatches were never captured).
+- **Tap-for-value** (Flagged) lands with temperature.
+- New hosts use the repo-URL User-Agent (Flagged).
 
-## Where it stands today (the seams)
+**Then P5** (fold landed state into a `weather.md` module, trim
+`weather-plan.md` — it still describes the pre-P3 `RasterLayer` and a
+keep-latest-only vector layer).
 
-*(The pre-work survey, kept for the backend half — the frontend seams it
-lists are closed.)*
-
-- Three disjoint overlay worlds: Map's data layers (bespoke fields in
-  `stores/layers.svelte.ts` + hand-written toggles in `DataLayers.svelte` +
-  effects in `Map.svelte`), Weather's view-scoped overlays (torn down on
-  leave), and engine built-ins (track, stops, breadcrumb).
-- `map.ts` hand-installs each overlay (state, install block, post-style-swap
-  re-push, setter, façade export). The radar deck is a singleton: one
-  shown/target frame, one opacity, `RADAR_FRAME_RE` pinned to
-  `/tiles/weather/radar/`.
-- Weather's scrubber is an **index into radar's frame list**, not a time.
-- Backend: `RasterLayer` is radar-shaped (`subset`, `export_max_h`,
-  `ImageServerClient` hard-wired in `fetch_layer`); `VectorLayer` is
-  keep-latest only; no layer-metadata endpoint; one `/data` chunk
-  (`weather_radar`), not one per layer. Routes + the nginx location are
-  already layer-parameterized.
+**How to verify without deploying** (two recipes):
+- *Frontend against the Pi's live API:* `VITE_API_TARGET=http://192.168.42.178
+  npx vite --port 5199` in `web/`, driven with `playwright-cli`. The proxy
+  serves the *deployed* API, so a backend change is only exercised after a
+  push.
+- *Frontend + backend, local:* seed a scratch archive (a few
+  `fetch_layer(RADAR, limit=N, force=True)` frames plus one `alerts.ingest` of
+  a saved `/alerts/active` reply), run
+  `GPS_BIND_PORT=8011 GPS_WEATHER_ARCHIVE_DIR=<dir> uv run python -m api.app`,
+  and point Vite at it. `/tiles/terrain.pmtiles` 404s locally — expected.
+- SPA navigation from `eval`: `history.pushState({}, '', '/weather');
+  dispatchEvent(new PopStateEvent('popstate'))`. `window.__vanos.map` exposes
+  `getCamera()`, `getDeckShownFrame('radar')` and `deckSwapPending()`.
+  `playwright-cli` element refs change after a navigation (`e65` → `f1e65`).
 
 ## Decisions (locked unless new facts)
 
@@ -129,8 +140,8 @@ lists are closed.)*
 
 - **L13 — Thirty days of retention for every weather layer** (user call
   2026-12-23): radar, temperature, the alert store, and each P4 layer unless
-  its entry argues otherwise. Supersedes L9's 14 d for radar — order ~17 GB
-  at the L9 frame size; check the NVMe's free space when the bump lands.
+  its entry argues otherwise (`registry.RETENTION`). Supersedes L9's 14 d for
+  radar — ~35 GB at the ~6 MB/frame the Pi's archive averaged that day.
 
 ## Time model (locked 2026-12-22)
 
@@ -290,11 +301,12 @@ repo.
   (T1–T6, T8), deck keyed by layer id (L4), decks stay resident while a view is hidden so
   the Weather round-trip is instant, generalized hold-don't-skip (L3). Weather
   tab becomes the preset (L2).
-- **P3 — Backend seams** ← next. Fetch-variant per source kind (ImageServer-time,
-  ImageServer-catalog, MapServer-export, WMS, GRIB), retention in hours,
-  `/api/weather/layers` metadata (label, legend, cadence, maxAge,
-  attribution), per-layer `/data` chunks, the rolling vector store (T7).
-- **P4 — Layers**, in order: rain totals → snow depth → temperature (RTMA) →
+- **P3 — Backend seams** ✅ built 2026-12-23 (not yet pushed). The source-spec
+  + driver seam, retention as a duration, due-gating, the GRIB library,
+  `/api/weather/layers` metadata, per-layer `/data` chunks, the rolling alert
+  store (T7) and clock-aware warnings. The remaining source drivers land with
+  their layers.
+- **P4 — Layers** ← next, in order: rain totals → snow depth → temperature (RTMA) →
   forecast temperature (L10, with T9's forecast reach), then the other
   forecast fields.
 - **P5 — Docs.** Fold landed weather state into `.claude/modules/weather.md`,
@@ -404,7 +416,19 @@ Open: Safari/phone check.
   sits in P3; until then warnings stay keep-latest and are drawn only while
   the playhead is live.
 
-## P3 breakdown (approved 2026-12-23)
+## P3 breakdown (approved 2026-12-23; built 2026-12-23)
+
+Built as listed, with these departures: **alerts start when *sent*, not at
+`onset`** (T7 says onset) — an issued alert is on the public map at once and
+the live snapshot already drew it that way; **the history route returns
+polygon alerts only**, slim, while the store keeps every alert verbatim
+(~4.4 MB per ~1 000 alerts — a month could reach a few hundred MB); **an
+early-removed alert ends at the last fetch that carried it**, so an off-grid
+gap understates one that outlived the gap; live warnings still read the
+latest snapshot, so the panel count differs between live ("N active",
+zone-only included) and scrubbed ("N of M in window", polygons); a failed
+catalog query or export no longer aborts the whole run (it used to raise
+past the loop); and P3.4's due-gate does not yet know about backfill (P4).
 
 Seams found reading the code: `fetch_layer` owns the whole capture loop and
 builds an `ImageServerClient` itself; `mosaic`/`archive` read bbox + zooms off
@@ -473,8 +497,8 @@ an hourly or daily product); `probes.weather_radar` is pinned to `RADAR`.
 
 - `pyproject.toml` omits `weather` from the hatch `packages` list, ruff's
   `known-first-party`, and mypy's `files` (it is only in the strict override).
-  Imports work today through the editable install's root path; the new GRIB
-  modules will land in that package, so fix before P3. (Now P3.1.)
+  Imports work today through the editable install's root path. **Fixed in
+  P3.1.**
 
 - **User-Agent on the new hosts.** `weather/source.py` (and the tile
   proxy/precache tools) send a contact email in the UA — the NWS/USGS

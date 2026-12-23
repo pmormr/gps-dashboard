@@ -1,8 +1,8 @@
-"""Weather-map subsystem: capture-while-online, play-offline radar archive.
+"""Weather-map subsystem: capture-while-online, play-offline layer archives.
 
-Radar is layer one of a registry designed to grow other NWS/NOAA layers
-(see ``weather/registry.py``). The pipeline is pure helpers here plus a thin
-``tools/fetch_weather.py`` CLI, mirroring the ``radio/`` split — the geometry,
-mosaic, and retention logic are clockless and table-tested; only the source
-client and archive writer touch the network and filesystem.
+Every layer is an entry in ``weather/registry.py``; radar is layer one. The
+pipeline is pure helpers here plus a thin ``tools/fetch_weather.py`` CLI,
+mirroring the ``radio/`` split — the geometry, mosaic, GRIB decode, warp and
+retention logic are clockless and table-tested; only the source drivers, the
+archive writer and the alert store touch the network and filesystem.
 """

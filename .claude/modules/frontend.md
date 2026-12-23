@@ -196,11 +196,15 @@ all chrome is idiomatic Svelte, with stores as the seam (UI intent → engine fa
   playhead rides the window's end; `PlayheadBar.svelte` (in the TimeDock, only while
   the view has a frame layer on) scrubs it on a continuous track with one coverage
   lane per frame layer. The time rules are pure and table-tested in `frameClock.ts`:
-  a frame resolves as the newest ≤ t within the layer's `maxAge` (the registry's
-  `clock`), *except live*, which shows the newest regardless with an age label;
+  a frame resolves as the newest ≤ t within the layer's `maxAge`, *except live*,
+  which shows the newest regardless with an age label;
   stepping/playing follows the finest-cadence enabled layer and loops the window.
   On Map the hover ghost dot also marks a scrubbed playhead on the trail.
-- **Frame layers** (radar; each raster after it is a registry entry with a `clock`) —
+- **Frame layers** (radar; each raster after it is a registry entry with
+  `time: 'frame'`) — a frame layer's clock (cadence + max age) is **served, not
+  declared**: the backend registry owns it, `stores/layerMeta.svelte.ts` reads
+  `/api/weather/layers` once, and the frontend table carries no copy. Until that
+  load lands a frame layer has no clock and draws nothing (a failed load retries).
   `layerSync`'s frame driver loads the window's frame index (reaching one max-age
   past the left edge), keeps a `LOADED_FRAME_CAP` neighborhood around the playhead as
   the layer's **deck** (`map.ts`, keyed by layer id), and shows the resolved frame; a
@@ -210,8 +214,12 @@ all chrome is idiomatic Svelte, with stores as the seam (UI intent → engine fa
   - **Off in this view ≠ torn down.** A deck another view loaded is *hidden*
     (`setDeckHidden` — sources and tiles kept), so the Weather round-trip repaints
     instantly; `clearDeck` runs only when the layer is switched off where it was on.
-  - **Warnings draw only while the axis is live** — the snapshot is now's alerts,
-    wrong over a past window or a scrubbed playhead (clock-aware warnings are P3).
+  - **Warnings have two sources.** Live, the latest snapshot (`…/warnings/geojson`,
+    re-read every 5 min; its count includes zone-only alerts that cannot draw). Off
+    live, the window's alert history (`…/warnings/history`, polygons only) is fetched
+    once and `alertsAt` filters it per playhead instant — no request per tick, and
+    the map source is rewritten only when the active set changes (`alertSetKey`).
+    Both loaders share one supersede token.
   - The deck's swap/warm/lookahead rules and their history live in
     `plans/weather-plan.md` (the `isSourceLoaded` and delayed-warm traps).
   - **Short range reads** — the browser HTTP cache can replay a range read that was
