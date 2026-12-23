@@ -295,6 +295,47 @@ Weather's warnings toggle and radar opacity are view-local state.
   camera-memory logic; `frontend.md` updated in place; `static/dist/` rebuilt
   and committed with the code.
 
+## P2 breakdown (drafted 2026-12-23 — walk item by item)
+
+- **P2.1 — Frame clock, pure** (`lib/frameClock.ts` + tests): `resolve(frames,
+  t, maxAge)` (T1), the lead layer = finest cadence among enabled frame layers
+  and its step targets (T4), and gap intervals for the coverage lanes (T2).
+- **P2.2 — Playhead store**, one per window: instant `t` (parked = window
+  end / live), `playing`, speed. Registry frame layers gain `cadenceMs` and
+  `maxAgeMs` (frontend constants until P3's `/api/weather/layers` serves them).
+- **P2.3 — Keyed raster deck** (L4): `map.ts`'s radar singleton state (frame
+  list, shown/target, warm, swap timer, per-frame drain counters) moves into
+  a deck per layer id; `RADAR_FRAME_RE` generalises to any weather layer.
+  Mechanical — the swap/warm/lookahead behavior and its traps move intact,
+  re-verified with the HaLow loop recipe (strict order, zero skips).
+- **P2.4 — Frame driver** in the layer sync: per enabled frame layer, fetch
+  the window's frame index, keep the sliding neighborhood around the
+  playhead loaded, show `resolve(t)`; the clock advances only when every
+  enabled deck has landed (L3). Needs the frames route to take an explicit
+  `start`/`end` beside today's trailing `window` hours — pulled forward
+  from P3.
+- **P2.5 — Per-view windows** (T8): the TimeDock takes its Selection store as
+  a prop; Weather holds its own instance (trailing 6 h, live); Map and Trends
+  keep sharing the global one.
+- **P2.6 — Playhead in the TimeDock** (T6): a playhead marker on the strip,
+  play / step / speed controls, per-layer coverage lanes with the now seam
+  (T4), and the three distinct states — loading, no data captured, failed —
+  with the on-map gap note (T2).
+- **P2.7 — Weather becomes the preset** (L2): `Weather.svelte` loses its
+  scrubber, window chips and view-local clock and becomes dock + preset
+  layer set; radar is offered on Map.
+- **P2.8 — Resident decks**: a hidden view's decks stay loaded (cooled), so
+  the Weather round-trip is instant; teardown only on toggle-off.
+- **P2.9 — Tests, docs, build**, plus the on-device playback check.
+- **Proposed to move out of P2 (needs your call):** T9's forecast reach —
+  nothing reads a window ending after now until a forecast layer exists, so
+  it fits P4 better. T7 (clock-aware warnings) already sits in P3; until then
+  warnings stay keep-latest and are drawn only while the playhead is live.
+- **Open for P2:** Drive's preset contents (L11) — today it passively shows
+  Map's set; with decks keyed, live radar + warnings under Drive becomes
+  possible. Radar's 14-day retention (L9) should land with or before P2.7,
+  when Weather's 6 h / 24 h chips go away.
+
 ## Flagged (added during execution, not yet discussed)
 
 - `pyproject.toml` omits `weather` from the hatch `packages` list, ruff's
