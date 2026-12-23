@@ -11,9 +11,12 @@ is clustered.
 from __future__ import annotations
 
 import io
+import json
 import os
 from collections.abc import Iterable
 from datetime import timedelta
+from pathlib import Path
+from typing import Any
 
 from PIL import Image
 from pmtiles.tile import Compression, TileType, zxy_to_tileid
@@ -175,6 +178,52 @@ def prune(layer: RasterLayer, now_ms: int) -> list[int]:
     for key in expired:
         registry.frame_path(layer.id, key).unlink(missing_ok=True)
     return expired
+
+
+def select_superseded(frame_keys: Iterable[int], issued: Iterable[int]) -> list[int]:
+    """Frames a new forecast issuance replaces without rewriting (pure).
+
+    An issuance carries a frame per valid time; an older one may have had
+    frames at hours the new one skips (the hourly → 3-hourly boundary moves
+    with the issuance). Those are stale forecasts from its first valid time
+    on — while frames *before* it are the earlier issuance's recent past,
+    left to the retention prune.
+
+    Args:
+        frame_keys: Frame keys on disk.
+        issued: The new issuance's frame keys.
+
+    Returns:
+        Keys to delete, ascending.
+    """
+    new = set(issued)
+    if not new:
+        return []
+    first = min(new)
+    return sorted(k for k in frame_keys if k >= first and k not in new)
+
+
+def issuance_state_path(layer_id: str) -> Path:
+    """Path to an issuance layer's bookkeeping (last check + issuance held)."""
+    return registry.layer_dir(layer_id) / 'issuance.json'
+
+
+def read_issuance_state(layer_id: str) -> dict[str, Any]:
+    """An issuance layer's bookkeeping, or ``{}`` before its first fetch."""
+    try:
+        state = json.loads(issuance_state_path(layer_id).read_text())
+    except (OSError, ValueError):
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def write_issuance_state(layer_id: str, state: dict[str, Any]) -> None:
+    """Replace an issuance layer's bookkeeping atomically."""
+    dest = issuance_state_path(layer_id)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(f'{dest.name}.{os.getpid()}.tmp')
+    tmp.write_text(json.dumps(state))
+    tmp.replace(dest)
 
 
 def frame_span(layer_id: str) -> tuple[int, int, int]:

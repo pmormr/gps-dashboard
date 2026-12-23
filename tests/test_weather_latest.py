@@ -146,4 +146,12 @@ def test_snow_exports_fit_the_map_server_cap():
 
 
 def test_registry_order_is_the_draw_order():
-    assert list(RASTER_LAYERS) == ['snow', 'rain_1h', 'rain_24h', 'rain_72h', 'temp', 'radar']
+    assert list(RASTER_LAYERS) == [
+        'snow',
+        'rain_1h',
+        'rain_24h',
+        'rain_72h',
+        'temp',
+        'temp_fcst',
+        'radar',
+    ]

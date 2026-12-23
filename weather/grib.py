@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import math
 import struct
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from itertools import accumulate
@@ -78,19 +78,21 @@ def _signmag(raw: bytes) -> int:
     return -(value & (top - 1)) if value & top else value
 
 
-def split_messages(data: bytes) -> list[bytes]:
-    """Split a file of concatenated GRIB2 messages.
+def iter_messages(data: bytes) -> Iterator[bytes]:
+    """Walk a file of concatenated GRIB2 messages, one at a time.
+
+    Anything between messages (the WMO bulletin headings some servers
+    interleave) is skipped.
 
     Args:
         data: The file's bytes.
 
-    Returns:
+    Yields:
         Each message, ``GRIB`` … ``7777`` inclusive, in file order.
 
     Raises:
         GribError: A message header runs past the end of the data.
     """
-    messages: list[bytes] = []
     pos = 0
     while (start := data.find(b'GRIB', pos)) >= 0:
         if start + 16 > len(data):
@@ -98,9 +100,13 @@ def split_messages(data: bytes) -> list[bytes]:
         total = struct.unpack('>Q', data[start + 8 : start + 16])[0]
         if start + total > len(data):
             raise GribError('GRIB2 message runs past the end of the data')
-        messages.append(data[start : start + total])
+        yield data[start : start + total]
         pos = start + total
-    return messages
+
+
+def split_messages(data: bytes) -> list[bytes]:
+    """Split a file of concatenated GRIB2 messages (see :func:`iter_messages`)."""
+    return list(iter_messages(data))
 
 
 def parse_index(text: str) -> dict[str, tuple[int, int | None]]:

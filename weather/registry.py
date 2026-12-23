@@ -111,9 +111,33 @@ class GribIndexed:
     convert: str
 
 
+@dataclass(frozen=True)
+class GribIssuance:
+    """Source spec: one GRIB2 file replaced in place at every forecast issuance.
+
+    The file holds the whole forecast — one message per valid time — and has
+    no index, so it comes whole. A layer on this source is not a rolling
+    archive but **the latest issuance**: each fetch rewrites every frame
+    (keyed by valid time) and drops what the new issuance no longer carries.
+    Its ``retention`` is how long a frame is kept after its valid time has
+    passed (the hours an off-grid van still leans on the last forecast).
+
+    Attributes:
+        url: The file's URL.
+        convert: How the field's native value becomes the layer scale's unit
+            — a key of ``weather.drivers.CONVERSIONS``.
+        poll_every: How often to look for a new issuance (a ``HEAD``; the
+            file is only downloaded when its ``Last-Modified`` changed).
+    """
+
+    url: str
+    convert: str
+    poll_every: timedelta
+
+
 #: Every source kind a raster layer can name. Grows by one spec (and one
 #: driver) per new upstream kind.
-SourceSpec = ImageServerTime | ArcGisLatest | GribIndexed
+SourceSpec = ImageServerTime | ArcGisLatest | GribIndexed | GribIssuance
 
 
 @dataclass(frozen=True)
@@ -425,10 +449,38 @@ TEMP = RasterLayer(
     scale=TEMPERATURE_SCALE,
 )
 
+#: Forecast 2 m air temperature: the NDFD CONUS grid's first three days
+#: (hourly to +37 h, 3-hourly to +67 h), read as GRIB2 onto the same °F ramp
+#: as the observed layer — the frontend draws the two as one (observed left of
+#: now, forecast right). Values exist over land and coastal waters only.
+TEMP_FCST = RasterLayer(
+    id='temp_fcst',
+    label='Temperature forecast',
+    source=GribIssuance(
+        url=(
+            'https://tgftp.nws.noaa.gov/SL.us008001/ST.opnl/DF.gr2/DC.ndfd/'
+            'AR.conus/VP.001-003/ds.temp.bin'
+        ),
+        convert='kelvin_to_fahrenheit',
+        # One issuance is ~50 MB: three-hourly is ~400 MB a day.
+        poll_every=timedelta(hours=3),
+    ),
+    lon_bounds=(-130.2, -60.8),
+    lat_bounds=(20.1, 52.9),
+    min_zoom=2,
+    max_zoom=6,
+    cadence=timedelta(hours=1),
+    # The far end of the forecast is 3-hourly: a frame answers until the next.
+    max_age=timedelta(minutes=190),
+    retention=timedelta(hours=6),
+    attribution='NOAA/NWS NDFD',
+    scale=TEMPERATURE_SCALE,
+)
+
 #: Registry of raster layers, keyed by id, in bottom-to-top draw order. Grows
 #: per plans/data-layers-plan.md.
 RASTER_LAYERS: dict[str, RasterLayer] = {
-    layer.id: layer for layer in (SNOW, RAIN_1H, RAIN_24H, RAIN_72H, TEMP, RADAR)
+    layer.id: layer for layer in (SNOW, RAIN_1H, RAIN_24H, RAIN_72H, TEMP, TEMP_FCST, RADAR)
 }
 
 #: Watches/warnings/advisories — the vector pipeline. The nationwide

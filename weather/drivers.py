@@ -11,7 +11,7 @@ capture loop has one thing to catch.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from typing import Protocol
 
@@ -20,7 +20,13 @@ from PIL import Image
 
 from weather import grib, mosaic, valuetiles
 from weather.archive import duration_ms
-from weather.registry import ArcGisLatest, GribIndexed, ImageServerTime, RasterLayer
+from weather.registry import (
+    ArcGisLatest,
+    GribIndexed,
+    GribIssuance,
+    ImageServerTime,
+    RasterLayer,
+)
 from weather.source import (
     REPO_USER_AGENT,
     ArcGisLatestClient,
@@ -281,6 +287,85 @@ class GribIndexedDriver:
     def close(self) -> None:
         """Close the archive connection pool."""
         self._client.close()
+
+
+class IssuanceSource:
+    """Reader for :class:`~weather.registry.GribIssuance` (forecast temperature).
+
+    Not a :class:`FrameDriver`: an issuance is fetched whole and yields every
+    frame at once, so the capture loop is ``tools.fetch_weather.fetch_issuance``.
+    """
+
+    def __init__(
+        self, layer: RasterLayer, source: GribIssuance, *, client: httpx.Client | None = None
+    ) -> None:
+        """Bind the reader to a layer.
+
+        Args:
+            layer: The layer being captured (its ``scale`` is required).
+            source: The layer's source spec.
+            client: An httpx client to use (tests inject a MockTransport).
+
+        Raises:
+            ValueError: The layer has no value scale.
+        """
+        if layer.scale is None:
+            raise ValueError(f'layer {layer.id} needs a value scale')
+        scale, convert = layer.scale, CONVERSIONS[source.convert]
+        self._source = source
+        self._to_index = lambda native: valuetiles.index_of(scale, convert(native))
+        self._client = client or httpx.Client(timeout=300.0, follow_redirects=True)
+
+    def last_modified(self, timeout: float = 15.0) -> str:
+        """The current issuance's ``Last-Modified`` (a ``HEAD`` — no download).
+
+        Raises:
+            SourceError: The server did not answer (off-grid) or sent no date.
+        """
+        try:
+            resp = self._client.head(self._source.url, headers=_GRIB_HEADERS, timeout=timeout)
+            resp.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise SourceError(f'issuance check failed: {exc}') from exc
+        stamp = resp.headers.get('last-modified')
+        if not stamp:
+            raise SourceError('issuance has no Last-Modified')
+        return str(stamp)
+
+    def fields(self) -> Iterator[grib.IndexedField]:
+        """Download the issuance and decode its messages one by one.
+
+        Yields:
+            Each field, in file order (ascending valid time).
+
+        Raises:
+            SourceError: The download failed or a message could not be decoded.
+        """
+        try:
+            resp = self._client.get(self._source.url, headers=_GRIB_HEADERS)
+            resp.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise SourceError(f'issuance download failed: {exc}') from exc
+        try:
+            for message in grib.iter_messages(resp.content):
+                yield grib.decode_indexed(message, self._to_index)
+        except grib.GribError as exc:
+            raise SourceError(f'decode failed: {exc}') from exc
+
+    def close(self) -> None:
+        """Close the connection pool."""
+        self._client.close()
+
+
+def open_issuance(layer: RasterLayer) -> IssuanceSource:
+    """Build the issuance reader for a layer on a :class:`GribIssuance` source.
+
+    Raises:
+        TypeError: The layer is on another source kind.
+    """
+    if not isinstance(layer.source, GribIssuance):
+        raise TypeError(f'layer {layer.id} is not an issuance layer')
+    return IssuanceSource(layer, layer.source)
 
 
 def open_driver(layer: RasterLayer) -> FrameDriver:

@@ -1,10 +1,10 @@
 # Data layers plan — one layer system, one panel, one time window + playhead
 
 **Status:** P0–P3 **deployed 2026-12-23** (main `53cfa70c`, both remotes);
-**P4 in progress** — rain totals + snow depth (P4.1–P4.4) **deployed
-2026-12-23** (main `4c3170c0`); observed temperature (P4.5) **built,
-committed, not yet pushed**; forecast temperature (P4.6) next and needs its
-walk. See *Where we are* and *P4 breakdown*.
+**P4 in progress** — rain totals, snow depth and observed temperature
+(P4.1–P4.5) **deployed 2026-12-23** (main `d0f7b0b5`; the Pi is backfilling
+a month of temperature); forecast temperature (P4.6) in progress. See *Where
+we are* and *P4 breakdown*.
 Unifies every map overlay (GPS track, phone, drone,
 places, radar, warnings, new weather layers) behind one frontend registry and
 one **Data layers** panel — the move the shared map engine made for maps — and
@@ -493,6 +493,11 @@ Items:
   one-layer-both-sides merge (T3) and the forecast reach (T9). Needs its own
   walk before building.
 - **P4.7 — Tests, docs, build, deploy** per layer.
+
+**P4.6 calls (user, 2026-12-23):** poll for a new issuance **every 3 hours**
+(one issuance is a 49 MB file — ~390 MB/day); ship the **3-day** file first,
+days 4–7 later; **keep T3** — one Temperature row, observed left of now and
+forecast right, merged in the frame driver; build T9's forecast reach.
 
 Defaults taken (say so to change any): three rain periods captured rather
 than one; rain/snow at 30 d; z-order as above; the radar legend stays empty

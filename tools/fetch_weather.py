@@ -29,9 +29,15 @@ from datetime import UTC, datetime
 import httpx
 
 from common.cli import run_cli
-from weather import alerts, archive, vector
-from weather.drivers import FrameDriver, open_driver
-from weather.registry import RASTER_LAYERS, VECTOR_LAYERS, RasterLayer, VectorLayer
+from weather import alerts, archive, registry, valuetiles, vector
+from weather.drivers import FrameDriver, IssuanceSource, open_driver, open_issuance
+from weather.registry import (
+    RASTER_LAYERS,
+    VECTOR_LAYERS,
+    GribIssuance,
+    RasterLayer,
+    VectorLayer,
+)
 from weather.source import SourceError
 
 
@@ -129,6 +135,93 @@ def fetch_layer(
             source.close()
 
 
+def fetch_issuance(
+    layer: RasterLayer,
+    *,
+    force: bool = False,
+    source: IssuanceSource | None = None,
+    now_ms: int | None = None,
+) -> int:
+    """Bring a forecast layer up to the latest issuance.
+
+    Looks for a new issuance at most every ``poll_every`` (a ``HEAD``), and
+    only when the file changed downloads it and rewrites every frame — keyed
+    by valid time — then drops the frames the new issuance no longer carries
+    and those whose valid time is past the layer's retention. A failed
+    attempt still counts as a check, so a persistently bad file costs one
+    download per ``poll_every``, not one per tick.
+
+    Args:
+        layer: A layer on a :class:`~weather.registry.GribIssuance` source.
+        force: Check now, and re-render even an unchanged issuance.
+        source: The issuance reader (tests inject a fake); default: the
+            layer's own, closed on return.
+        now_ms: Current time in epoch-ms (injected for tests).
+
+    Returns:
+        The number of frames written.
+    """
+    spec = layer.source
+    if not isinstance(spec, GribIssuance):
+        raise TypeError(f'layer {layer.id} is not an issuance layer')
+    now = _now_ms() if now_ms is None else now_ms
+    state = archive.read_issuance_state(layer.id)
+    checked = state.get('checked_ms')
+    if (
+        not force
+        and isinstance(checked, int)
+        and now - checked < archive.duration_ms(spec.poll_every)
+    ):
+        print(f'[{layer.id}] next issuance check not due — skipped')
+        return 0
+    owned = source is None
+    reader = source if source is not None else open_issuance(layer)
+    try:
+        try:
+            modified = reader.last_modified()
+        except SourceError as exc:
+            print(f'[{layer.id}] upstream unreachable — no-op (off-grid): {exc}')
+            return 0
+        if not force and modified == state.get('last_modified'):
+            archive.write_issuance_state(layer.id, {**state, 'checked_ms': now})
+            print(f'[{layer.id}] issuance unchanged ({modified})')
+            return 0
+        written: list[int] = []
+        reference_ms: int | None = None
+        try:
+            for field in reader.fields():
+                frame_ms = round(field.valid_time.timestamp() * 1000)
+                archive.pack_frame(layer, frame_ms, valuetiles.pyramid_tiles(field, layer))
+                written.append(frame_ms)
+                reference_ms = round(field.reference_time.timestamp() * 1000)
+        except (SourceError, OSError) as exc:
+            archive.write_issuance_state(layer.id, {**state, 'checked_ms': now})
+            print(f'[{layer.id}] issuance FAILED after {len(written)} frame(s): {exc}')
+            return len(written)
+        on_disk = archive.existing_frames(layer.id)
+        superseded = archive.select_superseded(on_disk, written)
+        for key in superseded:
+            registry.frame_path(layer.id, key).unlink(missing_ok=True)
+        pruned = archive.prune(layer, now)
+        archive.write_issuance_state(
+            layer.id,
+            {
+                'checked_ms': now,
+                'last_modified': modified,
+                'reference_ms': reference_ms,
+                'frames': len(written),
+            },
+        )
+        print(
+            f'[{layer.id}] issuance {modified}: wrote {len(written)} frame(s), '
+            f'dropped {len(superseded)} superseded + {len(pruned)} past'
+        )
+        return len(written)
+    finally:
+        if owned:
+            reader.close()
+
+
 def fetch_vector(layer: VectorLayer) -> int:
     """Fetch one vector layer: overwrite its snapshot, fold it into its history.
 
@@ -189,7 +282,11 @@ def main() -> int:
     targets = [args.layer] if args.layer else all_ids
     for layer_id in targets:
         if layer_id in RASTER_LAYERS:
-            fetch_layer(RASTER_LAYERS[layer_id], limit=args.limit, force=args.force)
+            layer = RASTER_LAYERS[layer_id]
+            if isinstance(layer.source, GribIssuance):
+                fetch_issuance(layer, force=args.force)
+            else:
+                fetch_layer(layer, limit=args.limit, force=args.force)
         else:
             fetch_vector(VECTOR_LAYERS[layer_id])
     return 0
