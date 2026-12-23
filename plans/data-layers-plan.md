@@ -298,6 +298,13 @@ Weather's warnings toggle and radar opacity are view-local state.
 
 ## P2 breakdown (approved 2026-12-23)
 
+Built so far: **P2.1–P2.3** (2026-12-23). The deck is keyed by layer id in
+`map.ts` (`setDeckFrames(layer, …)`, `showDeckFrame`, `deckSwapPending()` =
+any deck pending — the L3 gate); Weather still drives the radar deck from its
+own scrubber. Re-verified through the dev server against the Pi's tiles: 301
+swaps over six loops at 4×, zero skips, zero out-of-order, 150 ms cadence.
+The frame clock and playhead store exist but nothing reads them until P2.4.
+
 - **P2.1 — Frame clock, pure** (`lib/frameClock.ts` + tests): `resolve(frames,
   t, maxAge)` (T1), the lead layer = finest cadence among enabled frame layers
   and its step targets (T4), and gap intervals for the coverage lanes (T2).
@@ -334,6 +341,11 @@ Weather's warnings toggle and radar opacity are view-local state.
   the playhead is live.
 
 ## Flagged (added during execution, not yet discussed)
+
+- Intermittent `InvalidStateError: The source image could not be decoded`
+  in the console during radar playback (two per run when it happens) — seen
+  on the deployed build before the deck re-key and again on the re-keyed dev
+  build, absent on other runs; no visible effect noticed. Not diagnosed.
 
 - `pyproject.toml` omits `weather` from the hatch `packages` list, ruff's
   `known-first-party`, and mypy's `files` (it is only in the strict override).

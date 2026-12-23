@@ -2,7 +2,7 @@
   import { onMount, untrack } from 'svelte'
 
   import { getGpsdLive } from '../lib/api'
-  import type { MapView as MapViewType, RadarLoadStats } from '../lib/map'
+  import type { DeckLoadStats, MapView as MapViewType } from '../lib/map'
   import { layers } from '../lib/stores/layers.svelte'
   import {
     clearRadar,
@@ -16,6 +16,7 @@
     PLAYBACK_LOOKAHEAD,
     RECENTER_MARGIN,
     sliceRange,
+    RADAR_LAYER,
     WINDOW_PRESETS,
     type FrameRange,
   } from '../lib/weather'
@@ -51,8 +52,8 @@
   const radarOn = $derived(layers.isOn('/weather', 'radar'))
   // Tile-load readout, pushed by the instrumented pmtiles protocol (map.ts):
   // pending = radar tile reads in flight, tiles/bytes = downloaded this visit.
-  let loadStats = $state<RadarLoadStats>({ pending: 0, tiles: 0, bytes: 0 })
-  const onLoadStats = (stats: RadarLoadStats): void => {
+  let loadStats = $state<DeckLoadStats>({ pending: 0, tiles: 0, bytes: 0 })
+  const onLoadStats = (stats: DeckLoadStats): void => {
     loadStats = stats
   }
 
@@ -67,7 +68,7 @@
   function applyRange(): void {
     if (!view) return
     loadedRange = sliceRange(frames.length, index, LOADED_FRAME_CAP)
-    view.setRadarFrames(frames.slice(loadedRange.start, loadedRange.end))
+    view.setDeckFrames(RADAR_LAYER, frames.slice(loadedRange.start, loadedRange.end))
   }
 
   async function loadWindow(hours: number): Promise<void> {
@@ -129,7 +130,7 @@
       view = mod.MapView
       host.showMap('/weather')
       hide = () => host.hideMap('/weather')
-      view.onRadarLoad(onLoadStats)
+      view.onDeckLoad(onLoadStats)
     })
     const nowTimer = setInterval(() => (nowMs = Date.now()), 30_000)
     return () => {
@@ -137,7 +138,7 @@
       clearInterval(nowTimer)
       if (recenterTimer) clearTimeout(recenterTimer)
       if (view) {
-        view.offRadarLoad(onLoadStats)
+        view.offDeckLoad(onLoadStats)
         clearRadar(view)
       }
       hide?.()
@@ -171,16 +172,16 @@
     if (!playing || frames.length < 2) return
     const ms = SPEEDS[speedIdx].ms
     const timer = setInterval(() => {
-      if (view?.radarSwapPending()) return
+      if (view?.deckSwapPending()) return
       index = (index + 1) % frames.length
     }, ms)
     return () => clearInterval(timer)
   })
 
   // Loop-playback mode: swaps prefer the drain signal and the idle warm
-  // yields to the lookahead priming (map.ts setRadarPlayback).
+  // yields to the lookahead priming (map.ts setDeckPlayback).
   $effect(() => {
-    view?.setRadarPlayback(playing)
+    view?.setDeckPlayback(playing)
   })
 
   // Render the current frame — driven by auto-advance and scrubbing — and keep
@@ -190,9 +191,10 @@
   // of starving until the motion stops.
   $effect(() => {
     if (!view || !frames.length) return
-    view.showRadarFrame(frames[index])
+    view.showDeckFrame(RADAR_LAYER, frames[index])
     if (playing) {
-      view.primeRadarFrames(
+      view.primeDeckFrames(
+        RADAR_LAYER,
         Array.from(
           { length: PLAYBACK_LOOKAHEAD },
           (_, k) => frames[(index + 1 + k) % frames.length],
@@ -212,7 +214,7 @@
 
   // Push opacity through to the raster layers.
   $effect(() => {
-    view?.setRadarOpacity(layers.radarOpacity)
+    view?.setDeckOpacity(RADAR_LAYER, layers.radarOpacity)
   })
 </script>
 

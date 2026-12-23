@@ -107,9 +107,9 @@ export async function loadRadar(preset: WindowPreset): Promise<number[]> {
   return [...resp.frames].sort((a, b) => a - b)
 }
 
-/** Tear down the radar overlay (view-leave). */
+/** Tear down the radar deck (view-leave or layer-off). */
 export function clearRadar(view: View): void {
-  view.clearRadar()
+  view.clearDeck(RADAR_LAYER)
 }
 
 // Bumped by every load and clear, so a fetch that resolves after the layer

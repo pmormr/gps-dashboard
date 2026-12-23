@@ -121,79 +121,111 @@ function rasterTileUrl(layer: string, refresh: boolean): string {
 }
 
 // Register the pmtiles:// protocol once for the MapLibre instance. The wrapper
-// instruments radar-frame tile reads (URL-filtered so osm/terrain stay
+// instruments weather-frame tile reads (URL-filtered so osm/terrain stay
 // uncounted): in-flight count + cumulative decoded-payload tiles/bytes, pushed
-// to Weather-view subscribers so the control bar can show what a pan/zoom is
-// actually costing on a slow link. 'json' requests (the per-archive TileJSON
+// to subscribers so the control bar can show what a pan/zoom is actually
+// costing on a slow link. 'json' requests (the per-archive TileJSON
 // resolution) aren't tiles and are skipped.
-export interface RadarLoadStats {
+export interface DeckLoadStats {
   pending: number
   tiles: number
   bytes: number
 }
-const radarLoadStats: RadarLoadStats = { pending: 0, tiles: 0, bytes: 0 }
-const radarLoadCbs = new Set<(stats: RadarLoadStats) => void>()
-let radarLoadNotifyTimer: ReturnType<typeof setTimeout> | null = null
+const deckLoadStats: DeckLoadStats = { pending: 0, tiles: 0, bytes: 0 }
+const deckLoadCbs = new Set<(stats: DeckLoadStats) => void>()
+let deckLoadNotifyTimer: ReturnType<typeof setTimeout> | null = null
 // Coalesce notification bursts (hundreds of tile events per gesture) to ~10 Hz.
-function notifyRadarLoad(): void {
-  if (radarLoadNotifyTimer) return
-  radarLoadNotifyTimer = setTimeout(() => {
-    radarLoadNotifyTimer = null
-    radarLoadCbs.forEach((cb) => cb({ ...radarLoadStats }))
+function notifyDeckLoad(): void {
+  if (deckLoadNotifyTimer) return
+  deckLoadNotifyTimer = setTimeout(() => {
+    deckLoadNotifyTimer = null
+    deckLoadCbs.forEach((cb) => cb({ ...deckLoadStats }))
   }, 100)
 }
-// Per-frame in-flight counters, keyed by the frame ts in the archive URL —
-// the truthful tile-residency signal (map.isSourceLoaded() lies for these
-// sources). A frame's reads draining to 0 fires onRadarFrameDrained, which
-// the swap machinery uses to complete a pending swap the moment its target's
-// viewport tiles have landed — instead of waiting out an idle event a busy
-// playback loop can starve on a slow link.
-const radarFramePending = new Map<number, number>()
-let onRadarFrameDrained: ((frame: number) => void) | null = null
-const RADAR_FRAME_RE = /\/tiles\/weather\/radar\/(\d+)\.pmtiles/
-function radarFrameOf(url: string): number | null {
-  const m = RADAR_FRAME_RE.exec(url)
-  return m ? Number(m[1]) : null
+// Per-frame in-flight counters, keyed by the layer id and frame ts in the
+// archive URL — the truthful tile-residency signal (map.isSourceLoaded() lies
+// for these sources). A frame's reads draining to 0 fires onFrameDrained,
+// which the swap machinery uses to complete a pending swap the moment its
+// target's viewport tiles have landed — instead of waiting out an idle event
+// a busy playback loop can starve on a slow link.
+const framePending = new Map<string, Map<number, number>>()
+let onFrameDrained: ((layer: string, frame: number) => void) | null = null
+const WEATHER_FRAME_RE = /\/tiles\/weather\/([a-z0-9_]+)\/(\d+)\.pmtiles/
+interface FrameRef {
+  layer: string
+  frame: number
 }
-function radarTileStarted(frame: number | null): void {
-  radarLoadStats.pending++
-  if (frame != null) radarFramePending.set(frame, (radarFramePending.get(frame) ?? 0) + 1)
-  notifyRadarLoad()
+function frameRefOf(url: string): FrameRef | null {
+  const m = WEATHER_FRAME_RE.exec(url)
+  return m ? { layer: m[1], frame: Number(m[2]) } : null
 }
-function radarTileFinished(frame: number | null, bytes: number): void {
-  radarLoadStats.pending = Math.max(0, radarLoadStats.pending - 1)
-  if (bytes > 0) {
-    radarLoadStats.tiles++
-    radarLoadStats.bytes += bytes
+/** Whether a frame still has tile reads in flight. */
+function hasPendingReads(layer: string, frame: number): boolean {
+  return (framePending.get(layer)?.get(frame) ?? 0) > 0
+}
+function frameTileStarted(ref: FrameRef | null): void {
+  deckLoadStats.pending++
+  if (ref) {
+    let byFrame = framePending.get(ref.layer)
+    if (!byFrame) framePending.set(ref.layer, (byFrame = new Map()))
+    byFrame.set(ref.frame, (byFrame.get(ref.frame) ?? 0) + 1)
   }
-  if (frame != null) {
-    const n = (radarFramePending.get(frame) ?? 1) - 1
+  notifyDeckLoad()
+}
+function frameTileFinished(ref: FrameRef | null, bytes: number): void {
+  deckLoadStats.pending = Math.max(0, deckLoadStats.pending - 1)
+  if (bytes > 0) {
+    deckLoadStats.tiles++
+    deckLoadStats.bytes += bytes
+  }
+  if (ref) {
+    const byFrame = framePending.get(ref.layer)
+    const n = (byFrame?.get(ref.frame) ?? 1) - 1
     if (n <= 0) {
-      radarFramePending.delete(frame)
-      onRadarFrameDrained?.(frame)
+      byFrame?.delete(ref.frame)
+      onFrameDrained?.(ref.layer, ref.frame)
     } else {
-      radarFramePending.set(frame, n)
+      byFrame?.set(ref.frame, n)
     }
   }
-  notifyRadarLoad()
+  notifyDeckLoad()
 }
 const pmtilesProtocol = new Protocol()
 maplibregl.addProtocol('pmtiles', (params, abortController) => {
   const counted = params.type !== 'json' && params.url.includes('/tiles/weather/')
-  const frame = counted ? radarFrameOf(params.url) : null
-  if (counted) radarTileStarted(frame)
+  const ref = counted ? frameRefOf(params.url) : null
+  if (counted) frameTileStarted(ref)
   const result = pmtilesProtocol.tile(params, abortController)
   if (counted) {
     // A branch observer on the same promise: aborted/failed reads still
     // decrement pending (0 bytes), and MapLibre keeps the original rejection.
     result.then(
       (r) =>
-        radarTileFinished(frame, (r as { data?: { byteLength?: number } }).data?.byteLength ?? 0),
-      () => radarTileFinished(frame, 0),
+        frameTileFinished(ref, (r as { data?: { byteLength?: number } }).data?.byteLength ?? 0),
+      () => frameTileFinished(ref, 0),
     )
   }
   return result
 })
+
+/**
+ * One weather raster deck — the animated frames of one frame layer (radar,
+ * and each raster layer after it), keyed by the registry's layer id.
+ */
+interface Deck {
+  /** The weather layer id (the archive path segment). */
+  layer: string
+  /** Frames currently loaded as raster sources. */
+  frames: number[]
+  /** The frame rendered at `opacity` right now. */
+  shown: number | null
+  /** The requested frame; swaps in once its tiles land. */
+  target: number | null
+  opacity: number
+  /** Whether every loaded frame is visible (preloading) — see applyDeckWarm. */
+  warm: boolean
+  swapTimer: ReturnType<typeof setTimeout> | null
+}
 
 // Fetch + patch a vector theme's style on first use (then cached). MapLibre
 // rejects a root-relative sprite URL, so sprite/glyphs are absolutized against
@@ -432,28 +464,30 @@ export const MapView = (() => {
   const endpointMarkers: Marker[] = []
   const pinMarkers: Marker[] = []
 
-  // ── Weather radar animation overlay ──
-  // One raster source+layer per *loaded* frame (each a per-frame PMTiles read
-  // over the registered pmtiles:// protocol, like the terrain DEM) — the Weather
-  // view feeds a sliding neighborhood of the full archive index, not every
-  // frame. The shown frame is selected by raster-opacity and double-buffered:
-  // showRadarFrame sets a *target*, and the previously shown frame keeps
-  // rendering until the target's tiles land (idle or the fallback ceiling
-  // completes the swap), so scrubbing into unloaded archive never blanks. The
-  // non-shown frames' layers are only 'visible' (preloading their tiles for the
-  // loop) while the camera is at rest — see applyRadarWarm. Inserted below the
-  // first symbol layer so basemap labels stay legible under the radar. Re-added
-  // on every style swap by reinstallOverlays.
-  let radarFrames: number[] = []
-  let radarShownFrame: number | null = null // rendered at radarOpacity right now
-  let radarTargetFrame: number | null = null // requested; swaps in once loaded
-  let radarOpacity = 0.8
+  // ── Weather raster decks (animated frame layers) ──
+  // One deck per frame layer id; within a deck, one raster source+layer per
+  // *loaded* frame (each a per-frame PMTiles read over the registered
+  // pmtiles:// protocol, like the terrain DEM) — the driver feeds a sliding
+  // neighborhood of the full archive index, not every frame. The shown frame
+  // is selected by raster-opacity and double-buffered: showDeckFrame sets a
+  // *target*, and the previously shown frame keeps rendering until the
+  // target's tiles land (idle or the fallback ceiling completes the swap), so
+  // scrubbing into unloaded archive never blanks. The non-shown frames'
+  // layers are only 'visible' (preloading their tiles for the loop) while the
+  // camera is at rest — see applyDeckWarm. Inserted below the first symbol
+  // layer so basemap labels stay legible over the frames. Re-added on every
+  // style swap by reinstallOverlays.
+  //
   // Warm = every frame layer visible so the whole window's tiles load. Cold
   // (during camera moves + on first load) = only the shown frame, because a
   // visible layer fetches viewport tiles on every move — ×24 frames that's
   // megabytes per pan/zoom gesture and seconds of stall on a slow LAN uplink.
-  // movestart cools; the map's idle event re-warms (see radarIdleWarm).
-  let radarWarm = false
+  // movestart cools; the map's idle event re-warms (see decksIdleWarm).
+  const decks = new Map<string, Deck>()
+  // Opacity outlives its deck: a layer toggled off and on again (clearDeck
+  // then a fresh deck) keeps the opacity the panel last set.
+  const deckOpacity = new Map<string, number>()
+  const DECK_DEFAULT_OPACITY = 0.8
 
   // Warnings overlay (vector): active NWS alert polygons, colored by severity.
   // Always-present source (empty until the Weather view pushes data), the
@@ -810,9 +844,9 @@ export const MapView = (() => {
         })
       }
 
-      // Weather radar frames (raster, below the labels). Re-added after a style
-      // swap; the shown frame + opacity come from the retained radar state.
-      for (const f of radarFrames) addRadarLayer(m, f)
+      // Weather deck frames (raster, below the labels). Re-added after a style
+      // swap; the shown frame + opacity come from each deck's retained state.
+      for (const deck of decks.values()) for (const f of deck.frames) addDeckLayer(m, deck, f)
 
       // Warnings polygons above the radar (both below labels): a faint
       // severity-colored fill under a solid outline.
@@ -1077,16 +1111,34 @@ export const MapView = (() => {
     else map.touchZoomRotate.disableRotation()
   }
 
-  // ── Weather radar overlay ──
+  // ── Weather raster decks ──
 
-  function radarLayerId(frame: number): string {
-    return `wx-radar-${frame}`
+  /** The deck for a layer id, created empty on first use. */
+  function deckFor(layer: string): Deck {
+    let deck = decks.get(layer)
+    if (!deck) {
+      deck = {
+        layer,
+        frames: [],
+        shown: null,
+        target: null,
+        opacity: deckOpacity.get(layer) ?? DECK_DEFAULT_OPACITY,
+        warm: false,
+        swapTimer: null,
+      }
+      decks.set(layer, deck)
+    }
+    return deck
   }
 
-  function radarSourceSpec(frame: number): maplibregl.RasterSourceSpecification {
+  function deckLayerId(deck: Deck, frame: number): string {
+    return `wx-${deck.layer}-${frame}`
+  }
+
+  function deckSourceSpec(deck: Deck, frame: number): maplibregl.RasterSourceSpecification {
     return {
       type: 'raster',
-      url: `pmtiles://${location.origin}/tiles/weather/radar/${frame}.pmtiles`,
+      url: `pmtiles://${location.origin}/tiles/weather/${deck.layer}/${frame}.pmtiles`,
       tileSize: 256,
     }
   }
@@ -1095,23 +1147,23 @@ export const MapView = (() => {
   // its tiles loaded regardless of paint opacity, so the loop never stutters on
   // frames it already warmed. (Selecting by visibility made a frame's tiles
   // fetch only the first time the loop reached it — several passes to fully
-  // populate.) Visibility is instead the warm/cold lever (radarWarm): warm =
+  // populate.) Visibility is instead the warm/cold lever (deck.warm): warm =
   // all frames preload, cold = only the shown frame fetches on camera moves.
   // raster-opacity-transition:0 (like raster-fade-duration:0) snaps the frame
-  // switch instead of cross-fading two frames mid-loop. beforeId keeps radar
-  // under the basemap labels.
-  function addRadarLayer(m: MlMap, frame: number): void {
-    const id = radarLayerId(frame)
-    if (!m.getSource(id)) m.addSource(id, radarSourceSpec(frame))
+  // switch instead of cross-fading two frames mid-loop. beforeId keeps the
+  // frames under the basemap labels.
+  function addDeckLayer(m: MlMap, deck: Deck, frame: number): void {
+    const id = deckLayerId(deck, frame)
+    if (!m.getSource(id)) m.addSource(id, deckSourceSpec(deck, frame))
     if (!m.getLayer(id)) {
       m.addLayer(
         {
           id,
           type: 'raster',
           source: id,
-          layout: { visibility: radarLayerVisibility(frame) },
+          layout: { visibility: deckLayerVisibility(deck, frame) },
           paint: {
-            'raster-opacity': frame === radarShownFrame ? radarOpacity : 0,
+            'raster-opacity': frame === deck.shown ? deck.opacity : 0,
             'raster-opacity-transition': { duration: 0, delay: 0 },
             'raster-fade-duration': 0,
           },
@@ -1121,19 +1173,22 @@ export const MapView = (() => {
     }
   }
 
-  function radarLayerVisibility(frame: number): 'visible' | 'none' {
-    return radarWarm || frame === radarShownFrame || frame === radarTargetFrame
-      ? 'visible'
-      : 'none'
+  function deckLayerVisibility(deck: Deck, frame: number): 'visible' | 'none' {
+    return deck.warm || frame === deck.shown || frame === deck.target ? 'visible' : 'none'
   }
 
-  function applyRadarWarm(warm: boolean): void {
-    radarWarm = warm
+  function applyDeckWarm(deck: Deck, warm: boolean): void {
+    deck.warm = warm
     if (!map) return
-    for (const f of radarFrames) {
-      const id = radarLayerId(f)
-      if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', radarLayerVisibility(f))
+    for (const f of deck.frames) {
+      const id = deckLayerId(deck, f)
+      if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', deckLayerVisibility(deck, f))
     }
+  }
+
+  /** Whether a deck's requested frame hasn't rendered yet. */
+  function deckPending(deck: Deck): boolean {
+    return deck.target != null && deck.target !== deck.shown
   }
 
   // Re-warm on the map's idle event — the only warm trigger. Idle means
@@ -1146,101 +1201,108 @@ export const MapView = (() => {
   // Suppressed during loop playback: there the bounded lookahead primes ahead
   // of the playhead instead — a whole-deck warm burst would queue hundreds of
   // tiles in front of the very frames the loop needs next on a slow link.
-  function radarIdleWarm(): void {
-    if (!radarFrames.length || radarWarm || radarPlayback) return
-    if (radarTargetFrame != null && radarTargetFrame !== radarShownFrame) return
-    applyRadarWarm(true)
+  function decksIdleWarm(): void {
+    if (deckPlayback) return
+    for (const deck of decks.values()) {
+      if (!deck.frames.length || deck.warm || deckPending(deck)) continue
+      applyDeckWarm(deck, true)
+    }
   }
 
-  // Loop-playback mode (set by the Weather view): swaps prefer the per-frame
+  // Loop-playback mode (set by the clock's driver): swaps prefer the per-frame
   // drain signal, the idle warm yields to the lookahead, and frames the
   // playhead has passed stay visible — by the second loop every frame swaps
-  // from resident tiles.
-  let radarPlayback = false
-  function setRadarPlayback(active: boolean): void {
-    radarPlayback = active
+  // from resident tiles. One flag for every deck: there is one clock.
+  let deckPlayback = false
+  function setDeckPlayback(active: boolean): void {
+    deckPlayback = active
   }
 
-  /** Whether the last requested frame hasn't rendered yet — the playhead's
-   * hold gate: playback advances only between landed swaps, so a slow link
-   * slows the loop instead of dropping frames. */
-  function radarSwapPending(): boolean {
-    return radarTargetFrame != null && radarTargetFrame !== radarShownFrame
+  /** Whether any deck's last requested frame hasn't rendered yet — the
+   * playhead's hold gate: playback advances only between landed swaps, so a
+   * slow link slows the loop instead of dropping frames, however many frame
+   * layers are on. */
+  function deckSwapPending(): boolean {
+    for (const deck of decks.values()) if (deckPending(deck)) return true
+    return false
   }
 
-  /** The frame currently rendered at radarOpacity (null = none landed yet). */
-  function getRadarShownFrame(): number | null {
-    return radarShownFrame
+  /** The frame a deck currently renders at its opacity (null = none landed yet). */
+  function getDeckShownFrame(layer: string): number | null {
+    return decks.get(layer)?.shown ?? null
   }
 
   /** Make upcoming loop frames' layers visible so their tiles fetch ahead of
    * the playhead (bounded lookahead — unloaded/absent layers are skipped). */
-  function primeRadarFrames(frames: number[]): void {
-    if (!map) return
+  function primeDeckFrames(layer: string, frames: number[]): void {
+    const deck = decks.get(layer)
+    if (!map || !deck) return
     for (const f of frames) {
-      const id = radarLayerId(f)
+      const id = deckLayerId(deck, f)
       if (map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'visible') {
         map.setLayoutProperty(id, 'visibility', 'visible')
       }
     }
   }
 
-  function coolRadar(): void {
-    if (radarWarm) applyRadarWarm(false)
+  function coolDecks(): void {
+    for (const deck of decks.values()) if (deck.warm) applyDeckWarm(deck, false)
   }
 
-  function removeRadarLayer(m: MlMap, frame: number): void {
-    const id = radarLayerId(frame)
+  function removeDeckLayer(m: MlMap, deck: Deck, frame: number): void {
+    const id = deckLayerId(deck, frame)
     if (m.getLayer(id)) m.removeLayer(id)
     if (m.getSource(id)) m.removeSource(id)
   }
 
-  /** Load a set of frame keys as raster sources (diffs against the current set). */
-  function setRadarFrames(frames: number[]): void {
+  /** Load a set of frame keys as a deck's raster sources (diffs against the current set). */
+  function setDeckFrames(layer: string, frames: number[]): void {
+    const deck = deckFor(layer)
     const next = new Set(frames)
-    const prev = radarFrames
-    radarFrames = frames.slice()
-    if (radarShownFrame != null && !next.has(radarShownFrame)) radarShownFrame = null
-    if (radarTargetFrame != null && !next.has(radarTargetFrame)) radarTargetFrame = null
+    const prev = deck.frames
+    deck.frames = frames.slice()
+    if (deck.shown != null && !next.has(deck.shown)) deck.shown = null
+    if (deck.target != null && !next.has(deck.target)) deck.target = null
     if (!map) return
-    for (const f of prev) if (!next.has(f)) removeRadarLayer(map, f)
-    for (const f of frames) if (!prev.includes(f)) addRadarLayer(map, f)
-    if (radarTargetFrame != null && radarTargetFrame !== radarShownFrame) {
+    for (const f of prev) if (!next.has(f)) removeDeckLayer(map, deck, f)
+    for (const f of frames) if (!prev.includes(f)) addDeckLayer(map, deck, f)
+    if (deckPending(deck)) {
       // A pending swap (a long scrub jump) must not fight a whole-neighborhood
       // warm for the request pool (MapLibre caps parallel image loads): cool to
       // target-only so its tiles load first — idle re-warms once it lands.
-      if (radarWarm) applyRadarWarm(false)
-      armRadarSwap()
+      if (deck.warm) applyDeckWarm(deck, false)
+      armDeckSwap(deck)
     }
     // else: new layers start cold (shown-only) — the next idle warms them.
   }
 
-  // Select the shown frame by opacity (see addRadarLayer): the shown frame at
-  // radarOpacity, the rest at 0. Double-buffered: a warm deck swaps instantly
-  // (the frame's tiles are already resident — the playback case); a cold
-  // target swaps on the map's next idle (idle can't fire while its visible
-  // tiles are still loading) with a fallback timer as the ceiling, so the
-  // previous frame keeps rendering instead of blanking on an archive jump.
+  // Select the shown frame by opacity (see addDeckLayer): the shown frame at
+  // the deck's opacity, the rest at 0. Double-buffered: a warm deck swaps
+  // instantly (the frame's tiles are already resident — the playback case); a
+  // cold target swaps on the map's next idle (idle can't fire while its
+  // visible tiles are still loading) with a fallback timer as the ceiling, so
+  // the previous frame keeps rendering instead of blanking on an archive jump.
   // NB: never gate this on map.isSourceLoaded() — it reads false indefinitely
   // for these raster sources, which silently wedged the swap forever.
-  /** Request a frame to show (null hides all) — the animation/scrub step. */
-  function showRadarFrame(frame: number | null): void {
-    radarTargetFrame = frame
+  /** Request the frame a deck shows (null hides all) — the animation/scrub step. */
+  function showDeckFrame(layer: string, frame: number | null): void {
+    const deck = deckFor(layer)
+    deck.target = frame
     if (!map) return
     if (frame == null) {
-      radarShownFrame = null
-      if (radarSwapTimer) clearTimeout(radarSwapTimer)
-      radarSwapTimer = null
-      for (const f of radarFrames) setRadarLayerOpacity(f, 0)
+      deck.shown = null
+      if (deck.swapTimer) clearTimeout(deck.swapTimer)
+      deck.swapTimer = null
+      for (const f of deck.frames) setDeckLayerOpacity(deck, f, 0)
       return
     }
-    if (frame === radarShownFrame) return // cancelled jump — idle re-warms
-    const id = radarLayerId(frame)
-    // Not in the loaded set yet — the view recenters the neighborhood and
-    // setRadarFrames arms the swap once the layer exists.
+    if (frame === deck.shown) return // cancelled jump — idle re-warms
+    const id = deckLayerId(deck, frame)
+    // Not in the loaded set yet — the driver recenters the neighborhood and
+    // setDeckFrames arms the swap once the layer exists.
     if (!map.getLayer(id)) return
-    if (radarWarm) {
-      applyRadarSwap(frame)
+    if (deck.warm) {
+      applyDeckSwap(deck, frame)
       return
     }
     // Lookahead fast path: a frame that was already visible (primed or passed
@@ -1248,24 +1310,24 @@ export const MapView = (() => {
     // swap now instead of waiting a round trip through drain/idle.
     const wasVisible = map.getLayoutProperty(id, 'visibility') === 'visible'
     map.setLayoutProperty(id, 'visibility', 'visible')
-    if (wasVisible && !radarFramePending.has(frame)) {
-      applyRadarSwap(frame)
+    if (wasVisible && !hasPendingReads(deck.layer, frame)) {
+      applyDeckSwap(deck, frame)
       return
     }
-    armRadarSwap()
+    armDeckSwap(deck)
   }
 
-  function setRadarLayerOpacity(frame: number, opacity: number): void {
+  function setDeckLayerOpacity(deck: Deck, frame: number, opacity: number): void {
     if (!map) return
-    const id = radarLayerId(frame)
+    const id = deckLayerId(deck, frame)
     if (map.getLayer(id)) map.setPaintProperty(id, 'raster-opacity', opacity)
   }
 
-  function applyRadarSwap(frame: number): void {
-    if (radarSwapTimer) clearTimeout(radarSwapTimer)
-    radarSwapTimer = null
-    radarShownFrame = frame
-    for (const f of radarFrames) setRadarLayerOpacity(f, f === frame ? radarOpacity : 0)
+  function applyDeckSwap(deck: Deck, frame: number): void {
+    if (deck.swapTimer) clearTimeout(deck.swapTimer)
+    deck.swapTimer = null
+    deck.shown = frame
+    for (const f of deck.frames) setDeckLayerOpacity(deck, f, f === frame ? deck.opacity : 0)
     // A cooled swap just landed — the next idle warms the neighborhood.
   }
 
@@ -1275,69 +1337,77 @@ export const MapView = (() => {
   // generous fallback ceiling. The ceiling is wedge-proofing only — with the
   // playhead holding on pending swaps it no longer paces playback, so it can
   // afford to be long enough that it never fires on a merely-slow link.
-  const RADAR_SWAP_FALLBACK_MS = 2500
-  let radarSwapTimer: ReturnType<typeof setTimeout> | null = null
+  const DECK_SWAP_FALLBACK_MS = 2500
 
-  function armRadarSwap(): void {
-    if (radarSwapTimer) return
-    radarSwapTimer = setTimeout(() => {
-      radarSwapTimer = null
-      completeRadarSwap()
-    }, RADAR_SWAP_FALLBACK_MS)
+  function armDeckSwap(deck: Deck): void {
+    if (deck.swapTimer) return
+    deck.swapTimer = setTimeout(() => {
+      deck.swapTimer = null
+      completeDeckSwap(deck)
+    }, DECK_SWAP_FALLBACK_MS)
   }
 
   // Drain-driven completion: when the pending target's last read lands, wait
   // one frame and re-check (a tile wave can drain before the next spawns),
   // then swap.
-  onRadarFrameDrained = (frame: number): void => {
-    if (frame !== radarTargetFrame || frame === radarShownFrame) return
+  onFrameDrained = (layer: string, frame: number): void => {
+    const deck = decks.get(layer)
+    if (!deck || frame !== deck.target || frame === deck.shown) return
     requestAnimationFrame(() => {
-      if (frame !== radarTargetFrame || radarFramePending.has(frame)) return
-      completeRadarSwap()
+      if (frame !== deck.target || hasPendingReads(layer, frame)) return
+      completeDeckSwap(deck)
     })
   }
 
   // Completes a pending swap (drain callback + idle handler + the fallback
   // timer): the target's visible tiles are done loading, or the ceiling hit.
-  function completeRadarSwap(): void {
-    if (!map || radarTargetFrame == null || radarTargetFrame === radarShownFrame) return
-    if (!map.getLayer(radarLayerId(radarTargetFrame))) return
-    applyRadarSwap(radarTargetFrame)
+  function completeDeckSwap(deck: Deck): void {
+    if (!map || deck.target == null || !deckPending(deck)) return
+    if (!map.getLayer(deckLayerId(deck, deck.target))) return
+    applyDeckSwap(deck, deck.target)
   }
 
-  /** Set the radar opacity (0..1) — applies to the shown frame; the rest stay 0. */
-  function setRadarOpacity(opacity: number): void {
-    radarOpacity = opacity
+  /** The idle handler's half of swap completion: every deck with a pending target. */
+  function completeDeckSwaps(): void {
+    for (const deck of decks.values()) completeDeckSwap(deck)
+  }
+
+  /** Set a deck's opacity (0..1) — applies to its shown frame; the rest stay 0. */
+  function setDeckOpacity(layer: string, opacity: number): void {
+    deckOpacity.set(layer, opacity)
+    const deck = decks.get(layer)
+    if (!deck) return
+    deck.opacity = opacity
     if (!map) return
-    for (const f of radarFrames) setRadarLayerOpacity(f, f === radarShownFrame ? opacity : 0)
+    for (const f of deck.frames) setDeckLayerOpacity(deck, f, f === deck.shown ? opacity : 0)
   }
 
-  /** Remove all radar sources/layers and reset state (the view-leave teardown). */
-  function clearRadar(): void {
-    if (radarSwapTimer) clearTimeout(radarSwapTimer)
-    radarSwapTimer = null
-    radarWarm = false
-    radarPlayback = false
-    if (map) for (const f of radarFrames) removeRadarLayer(map, f)
-    radarFrames = []
-    radarShownFrame = null
-    radarTargetFrame = null
-    // The loaded-tiles/bytes tally reads "since opening Weather" — reset it on
-    // leave (pending stays: in-flight aborts decrement it themselves).
-    radarLoadStats.tiles = 0
-    radarLoadStats.bytes = 0
-    notifyRadarLoad()
+  /** Remove a deck's sources/layers and forget its state (the layer-off teardown). */
+  function clearDeck(layer: string): void {
+    const deck = decks.get(layer)
+    if (!deck) return
+    if (deck.swapTimer) clearTimeout(deck.swapTimer)
+    if (map) for (const f of deck.frames) removeDeckLayer(map, deck, f)
+    decks.delete(layer)
+    if (decks.size) return
+    deckPlayback = false
+    // The loaded-tiles/bytes tally reads "since the frame layers came on" —
+    // reset it with the last deck (pending stays: in-flight aborts decrement
+    // it themselves).
+    deckLoadStats.tiles = 0
+    deckLoadStats.bytes = 0
+    notifyDeckLoad()
   }
 
-  /** Subscribe to radar tile-load stats (fires immediately with the current). */
-  function onRadarLoad(cb: (stats: RadarLoadStats) => void): void {
-    radarLoadCbs.add(cb)
-    cb({ ...radarLoadStats })
+  /** Subscribe to deck tile-load stats (fires immediately with the current). */
+  function onDeckLoad(cb: (stats: DeckLoadStats) => void): void {
+    deckLoadCbs.add(cb)
+    cb({ ...deckLoadStats })
   }
 
-  /** Unsubscribe a radar tile-load stats callback. */
-  function offRadarLoad(cb: (stats: RadarLoadStats) => void): void {
-    radarLoadCbs.delete(cb)
+  /** Unsubscribe a deck tile-load stats callback. */
+  function offDeckLoad(cb: (stats: DeckLoadStats) => void): void {
+    deckLoadCbs.delete(cb)
   }
 
   /** Replace the warnings overlay with prebuilt GeoJSON (expiry-filtered upstream). */
@@ -1392,15 +1462,15 @@ export const MapView = (() => {
     map.on('movestart', (e) => {
       if ((e as { originalEvent?: Event }).originalEvent) userMoveCbs.forEach((cb) => cb())
     })
-    // Radar warm/cold: any camera move (gesture or programmatic) drops the
+    // Deck warm/cold: any camera move (gesture or programmatic) drops the
     // non-shown frame layers so the move only fetches one frame's tiles.
-    map.on('movestart', coolRadar)
-    // Radar double-buffer: a cold target swaps in once the map goes idle (its
-    // visible tiles are done); armRadarSwap's fallback timer is the ceiling.
-    // radarIdleWarm runs after it (registration order), so a swap that lands
+    map.on('movestart', coolDecks)
+    // Deck double-buffer: a cold target swaps in once the map goes idle (its
+    // visible tiles are done); armDeckSwap's fallback timer is the ceiling.
+    // decksIdleWarm runs after it (registration order), so a swap that lands
     // on this idle warms the neighborhood behind it in the same tick.
-    map.on('idle', completeRadarSwap)
-    map.on('idle', radarIdleWarm)
+    map.on('idle', completeDeckSwaps)
+    map.on('idle', decksIdleWarm)
     wireLongPress(map)
     map.on('idle', idlePrefetch)
     applyBasemap(currentLayer)
@@ -1954,16 +2024,16 @@ export const MapView = (() => {
     setOwntracksData,
     setPlacesData,
     setSearchResultsData,
-    setRadarFrames,
-    showRadarFrame,
-    setRadarOpacity,
-    setRadarPlayback,
-    primeRadarFrames,
-    radarSwapPending,
-    getRadarShownFrame,
-    clearRadar,
-    onRadarLoad,
-    offRadarLoad,
+    setDeckFrames,
+    showDeckFrame,
+    setDeckOpacity,
+    setDeckPlayback,
+    primeDeckFrames,
+    deckSwapPending,
+    getDeckShownFrame,
+    clearDeck,
+    onDeckLoad,
+    offDeckLoad,
     setWarnings,
     clearWarnings,
     fitToCoords,

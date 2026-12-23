@@ -80,12 +80,12 @@ layer two is a registry entry, not a rename.
   reads draining to 0 completes the swap (rAF re-check for tile waves), with
   map `idle` and a 2500 ms ceiling as wedge-proof backstops only. **Playback
   holds instead of skipping**: the Weather view's tick advances only when the
-  last requested frame rendered (`radarSwapPending` gate) — speed is a
+  last requested frame rendered (`deckSwapPending` gate) — speed is a
   *minimum dwell*, so a slow link slows the loop rather than dropping frames.
   While playing, a bounded **lookahead primes the next 4 frames** and passed
   frames stay visible (loop 2+ swaps from resident tiles); the whole-deck
   warm runs only when *not* playing, on the map's **`idle` event with no
-  delay** (`radarIdleWarm`; `movestart` cools). **Trap (two shipped
+  delay** (`decksIdleWarm`; `movestart` cools). **Trap (two shipped
   regressions taught this):** under playback, any delayed or whole-deck warm
   starves — ticks land inside every delay window, and a 48-layer burst queues
   hundreds of tiles in front of the frame the loop needs next on a slow link.
