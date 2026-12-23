@@ -1,7 +1,7 @@
 # Data layers plan — one layer system, one panel, one time window + playhead
 
-**Status:** shaped 2026-12-22; no code. Execute in a fresh session, walking the
-phases one at a time. Unifies every map overlay (GPS track, phone, drone,
+**Status:** shaped 2026-12-22; P0 spikes run + picks locked 2026-12-23; no
+code yet — P1 next, walking the phases one at a time. Unifies every map overlay (GPS track, phone, drone,
 places, radar, warnings, new weather layers) behind one frontend registry and
 one **Data layers** panel — the move the shared map engine made for maps — and
 grows the weather tier (rain totals, snow depth, temperature history,
@@ -48,17 +48,16 @@ owns the layer system, the time model, and the new layer list.
   reverses the 2026-07-28 elimination, which stood on "no ready-made map
   service" — still true, re-verified). Rejected alternative: archiving NDFD's
   hour-zero frame from the map service (forecast-not-observation, 3-hourly,
-  server colors). Adds a GRIB decode dependency — choice is a P0 spike item,
-  needs sign-off.
+  server colors). Decoded by our own pure-Python GRIB2 reader — no new
+  dependency (P0 results).
 - **L6 — Snow = NOHRSC snow depth, on the ground**, captured daily, long
   retention (a season of daily frames is small).
 - **L7 — Rail/waterway emphasis is deferred** (frontend.md Deferred) — likely a
   style-only overlay row once the panel exists.
-- **L8 — Temperature history keeps a year** (for now). Hourly → ~8,760
-  frames; P0 measures the per-frame size. A year-long archive is the first
-  weather data that is not rebuild-worthless unless the upstream bucket can
-  backfill it — P0 settles that, and with it whether this layer belongs in
-  the backup path.
+- **L8 — Temperature history keeps a month** (user call 2026-12-23, down
+  from the first draft's year). Hourly → ~720 frames, ~1.5 GB at the
+  measured ~2 MB/frame. The upstream bucket backfills (P0), so the archive is
+  rebuildable and stays outside the backup path.
 - **L9 — Radar retention returns to 14 days** (from the 24 h cut of
   2026-09-01: the playhead inside Map's window gives older radar a use).
   A registry change (`retention_days`) plus the places that say 24 h
@@ -69,8 +68,10 @@ owns the layer system, the time model, and the new layer list.
 - **L11 — Drive is a fixed preset.** No Data layers button on Drive's rail;
   its layer set is part of the preset, and detailed looks happen on Map or
   Trends.
-- **L12 — A GRIB decode dependency is approved** (2026-12-22); P0 picks the
-  specific package and reports it.
+- **L12 — No GRIB dependency** (locked 2026-12-23). The approved dependency
+  went unused: both packings in play decode in pure Python (P0 results);
+  `gdal-bin` is the fallback if a later field needs a packing not worth
+  owning.
 
 ## Time model (locked 2026-12-22)
 
@@ -144,9 +145,73 @@ day 1–3; its service-level `timeExtent` is stale — the footprint catalog's
 precip layers. Iowa Mesonet's OGC services carry MRMS precip + GOES + NEXRAD,
 no temperature.
 
+## P0 results (2026-12-22) — spikes run, picks locked 2026-12-23
+
+Throwaway scripts against the live sources and the Pi; nothing landed in the
+repo.
+
+- **(a) GRIB path — no new dependency.** RTMA 2 m temperature is
+  GRIB2 *simple packing* (template 5.0, 13 bit, 0.01 K, no bitmap) on a
+  spherical Lambert-conformal grid (2345×1597, 2.54 km, R = 6 371 200 m) —
+  identical layout a year back and in July, message size constant. A ~60-line
+  pure-Python unpack plus a Pillow `Image.transform(MESH)` warp (16 px cells,
+  bilinear) reaches a tile-snapped Web-Mercator master with no GDAL, numpy, or
+  eccodes. Georeferencing verified cell-exact against the file's own terrain
+  field (Tahoe 1898 m, Salton Sea −69 m, Pikes Peak on the centre cell, Key
+  West a one-cell island). Measured: 0.6 s/frame laptop, **2.4 s/frame on the
+  Pi** (CM5, nice 19).
+  - Eliminated: `gdal-bin` (35 packages / 90 MB on bookworm, drags system
+    numpy, needs a matching laptop install and a subprocess + temp-file seam
+    the tests can't exercise everywhere) — keep as the fallback if a future
+    field uses a packing we don't want to own (JPEG2000 5.40). `wgrib2` is not
+    packaged for bookworm. `eccodes`/`cfgrib` decode only — reprojection would
+    still be ours — and pull numpy/xarray.
+- **RTMA fetch surface.** `noaa-rtma-pds` S3 bucket,
+  `rtma2p5.YYYYMMDD/rtma2p5.tHHz.2dvaranl_ndfd.grb2_wexp` + a `.idx` sidecar:
+  read the index, byte-range the one `TMP:2 m` message (**6.09 MB**, vs 84 MB
+  for the file). Published ~45 min after the hour. **Backfill works**: the
+  bucket reaches back to 2013 with indexes, so an off-grid gap is refillable
+  and the archive (L8) is rebuildable → stays **outside the backup path**.
+  Backfilling the full month costs ~4.4 GB of download and ~30 min of Pi CPU.
+- **Tile encoding — PNG8 where the palette index *is* the value**
+  (index = °F + 61, 1 °F steps, index 0 = transparent/no data; the palette is
+  the ramp). One encode serves colors and tap-for-value (read the index
+  server-side), and a ramp change is a palette rewrite, not a re-decode.
+  Native resolution ≈ z6. **~1.9–2.1 MB/frame** over the full RTMA domain
+  (187 tiles, z2–z6), kept uncropped → ~1.5 GB for the month (L8). Not chosen: Terrarium-style
+  value tiles + MapLibre `color-relief` (present in 5.24; larger RGB tiles,
+  only buys a client-switchable ramp).
+  - Trap for P3/P4: build the pyramid by warping from a box-reduced *source
+    grid* per zoom, not by reducing the warped master — averaging palette
+    indices across the no-data edge paints a false cold fringe. `render_tile`
+    also assumes an RGBA master (`getchannel('A')`).
+- **(b) Forecast — GRIB, self-rendered (WMS eliminated).** NDFD
+  `ds.temp.bin` from `tgftp.nws.noaa.gov/SL.us008001/ST.opnl/DF.gr2/DC.ndfd/AR.conus/`
+  (`VP.001-003` 49 MB / 47 frames: hourly to +37 h, 3-hourly to +67 h;
+  `VP.004-007` 16 MB). Same projection family and sphere as RTMA (2145×1377,
+  different origin), so the warp is shared — T3's one-ramp-both-sides holds.
+  Packing is *complex + 2nd-order spatial differencing* (template 5.3, primary
+  missing values, **boustrophedon row order** — scan flag `0x10`); a ~100-line
+  pure-Python decoder handles it at 0.37 s/message laptop (~70 s per issuance
+  on the Pi, est.). Verified exact against api.weather.gov gridpoint
+  temperatures at five cities × three forecast hours. ~49 % of the grid is
+  missing (land + coastal waters only). Valid time = reference + forecast
+  hour. No index sidecar — the file comes whole; gate the pull on
+  `Last-Modified`.
+- **(c) Browser cache.** Chromium **does** cache the 206 range reads: a
+  reload of `/weather` on the Pi served 54 of 67 reads (826 kB of 873 kB)
+  from cache. Safari/WebKit not tested (no engine on the laptop) — an
+  on-device check; P2's resident decks don't depend on it.
+- **(d) Camera — confirmed, both ways.** Weather opens on whatever camera Map
+  or Drive left (Map z11 Colorado → Weather z11 Colorado; Drive z17 → Weather
+  z17) and keeps none of its own. Map never inherits — it **refits to the
+  track on every remount**, which also discards Map's own pan/zoom. L1's
+  camera memory therefore needs save-on-hide/restore-on-show per view *and*
+  Map's refit narrowed to "the window changed", not "the view mounted".
+
 ## Phases (walk one at a time)
 
-- **P0 — Spikes.** (a) GRIB path: decoder choice (system `gdal-bin` doing
+- **P0 — Spikes** ✅ run 2026-12-22 (results above). (a) GRIB path: decoder choice (system `gdal-bin` doing
   decode + reprojection to 3857 vs `eccodes`/`cfgrib` vs `wgrib2`; no numpy in
   the project today), RTMA fetch surface + backfill, tiles-as-colors vs
   value-encoded tiles (own ramp client-side, tap-for-value). (b) Forecast:
@@ -175,3 +240,10 @@ no temperature.
   trim `weather-plan.md` (stale "2-week archive" wording, landed P0–P4 build
   log), fix frontend.md's Drive-rail line (`MAP_CHROME` gives Drive
   `['drive','style']`), update CLAUDE.md's weather/frontend paragraphs.
+
+## Flagged (added during execution, not yet discussed)
+
+- `pyproject.toml` omits `weather` from the hatch `packages` list, ruff's
+  `known-first-party`, and mypy's `files` (it is only in the strict override).
+  Imports work today through the editable install's root path; the new GRIB
+  modules will land in that package, so fix before P3.
