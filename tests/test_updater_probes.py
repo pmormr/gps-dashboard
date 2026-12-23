@@ -264,13 +264,13 @@ def test_ordering_warnings_absent_when_ordered(
     assert _entry(payload, 'gnis')['warnings'] == []
 
 
-def test_weather_radar_probe_empty(conn: sqlite3.Connection, hermetic_files: None) -> None:
-    fresh = probes.weather_radar(conn)
+def test_weather_layer_probe_empty(conn: sqlite3.Connection, hermetic_files: None) -> None:
+    fresh = probes.weather_layer(conn, 'radar')
     assert fresh.synced_at is None
     assert fresh.detail == {'frames': 0}
 
 
-def test_weather_radar_probe_reports_span_and_gap(
+def test_weather_layer_probe_reports_span_and_gap(
     conn: sqlite3.Connection, hermetic_files: None
 ) -> None:
     from PIL import Image
@@ -282,7 +282,7 @@ def test_weather_radar_probe_reports_span_and_gap(
     hour = 3_600_000
     for ts in (1000 * hour, 1002 * hour, 1005 * hour):  # 2 h then 3 h apart
         archive.pack_frame(RADAR, ts, [(8, 40, 90, tile)])
-    fresh = probes.weather_radar(conn)
+    fresh = probes.weather_layer(conn, RADAR.id)
     assert fresh.synced_at is not None  # newest frame drives freshness
     assert fresh.detail['frames'] == 3
     assert fresh.detail['span_hours'] == 5.0

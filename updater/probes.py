@@ -196,25 +196,25 @@ def raster_cache(_conn: sqlite3.Connection) -> Freshness:
     )
 
 
-def weather_radar(_conn: sqlite3.Connection) -> Freshness:
-    """Freshness of the rolling radar archive (a filesystem glob of frames).
+def weather_layer(_conn: sqlite3.Connection, layer_id: str) -> Freshness:
+    """Freshness of one raster weather layer's rolling archive.
 
     Reads the per-frame PMTiles archive on disk (owned by the ``weather-fetch``
     timer): the newest frame drives ``synced_at``, and the detail carries the
     frame count, archive span, and the largest inter-frame gap — the "were we
-    dark?" signal (off-grid gaps are permanent by design, so this chunk never
-    reads as stale, only newer/older).
+    dark?" signal (off-grid gaps are permanent by design, so these chunks never
+    read as stale, only newer/older).
 
     Args:
         _conn: Unused; the archive is file-backed.
+        layer_id: The raster layer's registry id.
 
     Returns:
         The archive's freshness, or ``Freshness(None)`` when empty.
     """
     from weather import archive
-    from weather.registry import RADAR
 
-    frames = sorted(archive.existing_frames(RADAR.id))
+    frames = sorted(archive.existing_frames(layer_id))
     if not frames:
         return Freshness(None, {'frames': 0})
     span_min = (frames[-1] - frames[0]) / 60_000

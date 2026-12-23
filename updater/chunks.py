@@ -16,12 +16,14 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
 
 from common.timefmt import age_seconds, now_canonical
 from updater import probes
 from updater.probes import Freshness
+from weather.registry import RASTER_LAYERS
 
 #: How a chunk updates. ``pi_run``: the Pi-side runner executes it (Phase 2+).
 #: ``staged_file``: needs a file staged by the user first (e.g. a Takeout
@@ -59,6 +61,39 @@ class Chunk:
     stale_days: int | None
     probe: Callable[[sqlite3.Connection], Freshness]
     deps: tuple[str, ...] = ()
+
+
+def _cadence_label(cadence: timedelta) -> str:
+    """Render a layer cadence as the UI's ``~N unit when online`` string."""
+    minutes = round(cadence.total_seconds() / 60)
+    if minutes < 90:
+        return f'~{minutes} min when online'
+    hours = round(minutes / 60)
+    if hours < 36:
+        return f'~{hours} h when online'
+    return f'~{round(hours / 24)} d when online'
+
+
+def _weather_chunks() -> tuple[Chunk, ...]:
+    """One read-only chunk per raster weather layer, in registry order.
+
+    Generated so a new layer in ``weather/registry.py`` gets its archive row
+    in the ``/data`` drill-in without an entry here; the id is
+    ``weather_<layer id>``.
+    """
+    return tuple(
+        Chunk(
+            id=f'weather_{layer.id}',
+            label=f'{layer.label} archive',
+            section='map',
+            action='readonly',
+            cadence=_cadence_label(layer.cadence),
+            transfer=None,
+            stale_days=None,
+            probe=partial(probes.weather_layer, layer_id=layer.id),
+        )
+        for layer in RASTER_LAYERS.values()
+    )
 
 
 #: Display order is registry order. Staleness tiers: 45 d for the federal
@@ -179,16 +214,7 @@ CHUNKS: tuple[Chunk, ...] = (
         stale_days=None,
         probe=probes.raster_cache,
     ),
-    Chunk(
-        id='weather_radar',
-        label='Radar archive',
-        section='map',
-        action='readonly',
-        cadence='~5 min when online',
-        transfer=None,
-        stale_days=None,
-        probe=probes.weather_radar,
-    ),
+    *_weather_chunks(),
     Chunk(
         id='satcat',
         label='SATCAT metadata',
