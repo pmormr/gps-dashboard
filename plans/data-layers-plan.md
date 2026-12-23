@@ -1,7 +1,7 @@
 # Data layers plan — one layer system, one panel, one time window + playhead
 
-**Status:** P0–P2 **deployed 2026-12-23**; P3 (backend seams) **built
-2026-12-23, committed, not yet pushed**; **P4 is next** — see *Where we are*.
+**Status:** P0–P3 **deployed 2026-12-23** (main `53cfa70c`, both remotes);
+**P4 in progress** — see *Where we are* and *P4 breakdown*.
 Unifies every map overlay (GPS track, phone, drone,
 places, radar, warnings, new weather layers) behind one frontend registry and
 one **Data layers** panel — the move the shared map engine made for maps — and
@@ -18,7 +18,7 @@ truncated-range-read fix. Frontend state and traps are in
 `.claude/modules/frontend.md` (*Data layers*, *Time axes + playhead*, *Frame
 layers*).
 
-**Built, not deployed (P3)** — the backend as it now stands:
+**Live since the P3 push** — the backend as it now stands:
 - `weather/registry.py` — a `RasterLayer` is a common core (bounds, zooms,
   `cadence` / `max_age` / `retention` as durations, `publish_lag`,
   `frames_per_run`, optional `scale` + `legend`) naming a **source spec**;
@@ -45,15 +45,14 @@ landmarks inside tolerance, NDFD exact against api.weather.gov at 5 cities ×
 3 hours, a rendered forecast frame with clean coastlines. Headless Chromium
 against a local backend with a seeded archive: radar resolves through the
 served clock; scrubbing and playback draw the alerts of each instant; parking
-returns to the live snapshot. **Not verified:** anything on the Pi (P3 is not
-pushed), on a phone, or in Safari (P0 c and the P1/P2 on-device checks are
-still open); the Pi-side timing of the GRIB path (P0 measured 2.4 s/frame
-with the spike code — re-measure with `grib_validate` on the Pi).
-
-**After the push, on the Pi:** the first `weather-fetch` tick creates the
-alert store; `/data` should show *Radar archive* and *Watches & warnings
-history*; radar now prunes at 30 d (709 GB free on the NVMe at 19 % used —
-room for the ~35 GB a month of radar takes at today's ~6 MB/frame).
+returns to the live snapshot. On the Pi after the push: services up, the
+first tick folded 986 alerts into the new store, `/api/weather/layers` and
+`…/warnings/history` answering, `/data` showing both weather rows; radar now
+prunes at 30 d (709 GB free on the NVMe — room for the ~35 GB a month of
+radar takes at today's ~6 MB/frame). **Not verified:** anything on a phone or
+in Safari (P0 c and the P1/P2 on-device checks are still open); the Pi-side
+timing of the GRIB path (P0 measured 2.4 s/frame with the spike code —
+re-measure with `grib_validate` on the Pi).
 
 **Next — P4 layers**, each a source spec + driver + registry entry + a
 frontend registry row (`time: 'frame'`): rain totals (ImageServer-catalog,
@@ -415,6 +414,57 @@ Open: Safari/phone check.
   ending after now until a forecast layer exists). T7 (clock-aware warnings)
   sits in P3; until then warnings stay keep-latest and are drawn only while
   the playhead is live.
+
+## P4 breakdown (drafted 2026-12-23 — built under the defaults below; **calls open for review**)
+
+Sources re-checked live 2026-12-23:
+
+- **Rain totals** — the QPE ImageServer's catalog holds **one row per
+  subset, the latest hour only** (no history upstream, so no backfill: an
+  off-grid hour is a permanent gap). Frame key = `idp_validendtime` (the hour
+  the accumulation ends; `idp_filedate` is just when the file landed).
+  Hourly, published 7–27 min after the hour (longer periods later). Export =
+  `exportImage` with a `mosaicRule` `where` on `idp_subset` plus the matching
+  `renderingRule` (`rft_1hr` … `rft_72hr`): discrete class colors, a
+  24-class legend in inches from `/legend`.
+- **Snow depth** — the NOHRSC MapServer has one footprint row (layer 2):
+  frame key = its `idp_validtime` (daily 12Z, file lands ~18Z). Export =
+  `export` with `layers=show:3`, `imageSR=3857`; **4096 px cap on both
+  axes**, so a z7 CONUS master needs splitting horizontally as well. Native
+  ~1 km ≈ z7. 12-class legend (inches).
+- Both are "latest-only catalog + timeless export": **one driver**
+  (`ArcGisLatest`) covers the plan's ImageServer-catalog *and*
+  MapServer-export variants.
+
+Items:
+
+- **P4.1 — `ArcGisLatest` source + driver.** Catalog row → the one frame's
+  instant; export has no time, so the catalog is re-read after the export and
+  the frame discarded if upstream rolled in between. Export blocks split on
+  both axes. A captured-but-empty frame (no rain anywhere, no snow in July)
+  is **kept as an empty frame** so it is neither re-polled every tick nor
+  shown as "not captured".
+- **P4.2 — Rain totals**: `rain_1h` / `rain_24h` / `rain_72h` archives (T5's
+  three periods), hourly, 30 d, legends captured from the service.
+- **P4.3 — Snow depth**: `snow`, daily, max age 48 h, z2–z7, 30 d (L13 over
+  L6's "long retention").
+- **P4.4 — Frontend**: `rain` (with the period picker — one row, three
+  archives) and `snow` rows; **deck z-order** = registry order through fixed
+  slots (snow < rain < temperature < radar, warnings above all); **legend
+  chips** for frame layers from the served `legend` / `scale`.
+- **P4.5 — RTMA temperature**: GRIB fetch driver (`.idx` byte range,
+  enumerable hourly keys, backfill inside retention — needs the due-gate to
+  admit "has holes"), `frames_per_run` cap, the `temp` layer on
+  `TEMPERATURE_SCALE`, tap-for-value.
+- **P4.6 — Forecast temperature**: NDFD whole-file fetch gated on
+  `Last-Modified`, latest-issuance retention, frames keyed by valid time, the
+  one-layer-both-sides merge (T3) and the forecast reach (T9). Needs its own
+  walk before building.
+- **P4.7 — Tests, docs, build, deploy** per layer.
+
+Defaults taken (say so to change any): three rain periods captured rather
+than one; rain/snow at 30 d; z-order as above; the radar legend stays empty
+(its service exposes no class legend) while rain and snow get theirs.
 
 ## P3 breakdown (approved 2026-12-23; built 2026-12-23)
 
