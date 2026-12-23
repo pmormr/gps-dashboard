@@ -12,8 +12,8 @@ from datetime import UTC, datetime
 import pytest
 from PIL import Image
 
-from weather import archive
-from weather.registry import RADAR
+from weather import alerts, archive
+from weather.registry import RADAR, WARNINGS
 
 
 @pytest.fixture
@@ -58,7 +58,7 @@ def test_layers_lists_the_registry(wclient):
     assert radar['scale'] is None
     assert radar['frames'] == {'count': 2, 'oldest': 1000, 'newest': 3000}
     assert by_id['warnings']['kind'] == 'vector'
-    assert by_id['warnings']['retention_ms'] == 30 * 86_400_000
+    assert by_id['warnings']['history_ms'] == 30 * 86_400_000
 
 
 def test_layers_empty_archive_has_null_span(wclient):
@@ -201,6 +201,59 @@ def test_geojson_serves_snapshot_with_fetched_at(wclient, tmp_path):
 
 def test_geojson_unknown_layer_404(wclient):
     assert wclient.get('/api/weather/radar/geojson').status_code == 404
+
+
+def _stage_alert(alert_id: str, sent_ms: int, expires_ms: int, now_ms: int) -> None:
+    """Fold a one-polygon active feed into the warnings history."""
+    feature = {
+        'type': 'Feature',
+        'geometry': {'type': 'Polygon', 'coordinates': [[[0, 0], [1, 0], [1, 1], [0, 0]]]},
+        'properties': {
+            'id': alert_id,
+            'sent': _iso(sent_ms),
+            'expires': _iso(expires_ms),
+            'event': 'Flood Warning',
+            'severity': 'Severe',
+        },
+    }
+    alerts.ingest(WARNINGS, {'type': 'FeatureCollection', 'features': [feature]}, now_ms)
+
+
+def test_history_returns_alerts_overlapping_the_span(wclient):
+    hour = 3_600_000
+    _stage_alert('a', 10 * hour, 12 * hour, 10 * hour)
+    url = '/api/weather/warnings/history?start={}&end={}'
+    body = wclient.get(url.format(_iso(11 * hour), _iso(15 * hour))).get_json()
+    assert body['type'] == 'FeatureCollection'
+    assert body['fetched_at'] is not None
+    (feature,) = body['features']
+    assert feature['properties']['id'] == 'a'
+    assert feature['properties']['start_ms'] == 10 * hour
+    assert feature['properties']['end_ms'] == 12 * hour
+    assert wclient.get(url.format(_iso(13 * hour), _iso(15 * hour))).get_json()['features'] == []
+
+
+def test_history_before_any_fetch_is_empty(wclient):
+    resp = wclient.get(f'/api/weather/warnings/history?start={_iso(0)}&end={_iso(1000)}')
+    assert resp.get_json() == {'type': 'FeatureCollection', 'features': [], 'fetched_at': None}
+
+
+def test_history_requires_both_bounds(wclient):
+    assert wclient.get(f'/api/weather/warnings/history?start={_iso(0)}').status_code == 400
+    assert wclient.get('/api/weather/warnings/history?start=nope&end=nope').status_code == 400
+
+
+def test_history_unknown_layer_404(wclient):
+    resp = wclient.get(f'/api/weather/radar/history?start={_iso(0)}&end={_iso(1)}')
+    assert resp.status_code == 404
+
+
+def test_data_status_includes_warnings_history_chunk(wclient):
+    _stage_alert('a', 1000, 2000, 1500)
+    chunks = wclient.get('/api/data/status').get_json()['chunks']
+    history = next(c for c in chunks if c['id'] == 'weather_warnings')
+    assert history['action'] == 'readonly'
+    assert history['detail'] == {'alerts': 1, 'polygons': 1, 'span_days': 0.0}
 
 
 def test_data_status_includes_radar_chunk(wclient):

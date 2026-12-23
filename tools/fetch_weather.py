@@ -21,12 +21,13 @@ ephemeral and rebuild-worthless — deliberately outside the DB backup path.
 from __future__ import annotations
 
 import argparse
+import sqlite3
 from datetime import UTC, datetime
 
 import httpx
 
 from common.cli import run_cli
-from weather import archive, vector
+from weather import alerts, archive, vector
 from weather.drivers import FrameDriver, open_driver
 from weather.registry import RASTER_LAYERS, VECTOR_LAYERS, RasterLayer, VectorLayer
 from weather.source import SourceError
@@ -119,10 +120,11 @@ def fetch_layer(
 
 
 def fetch_vector(layer: VectorLayer) -> int:
-    """Fetch + store one vector layer's latest GeoJSON snapshot.
+    """Fetch one vector layer: overwrite its snapshot, fold it into its history.
 
     A network failure is an off-grid no-op (like the raster preflight): the last
-    stored snapshot stays and the run moves on.
+    stored snapshot stays and the run moves on. A history-store failure costs
+    that fetch's history, never the snapshot.
 
     Args:
         layer: The vector layer to capture.
@@ -131,11 +133,22 @@ def fetch_vector(layer: VectorLayer) -> int:
         The feature count stored, or 0 on an offline/failed fetch.
     """
     try:
-        n = vector.fetch_and_store(layer)
+        data = vector.fetch(layer)
+        n = vector.store(layer, data)
     except (httpx.HTTPError, OSError) as exc:
         print(f'[{layer.id}] fetch failed (off-grid?): {exc}')
         return 0
     print(f'[{layer.id}] stored {n} features')
+    if layer.history is not None:
+        try:
+            result = alerts.ingest(layer, data, _now_ms())
+        except (sqlite3.Error, OSError) as exc:
+            print(f'[{layer.id}] history ingest FAILED: {exc}')
+        else:
+            print(
+                f'[{layer.id}] history: +{result.added} new, {result.removed} left the feed, '
+                f'{result.pruned} pruned'
+            )
     return n
 
 

@@ -17,9 +17,9 @@ from typing import Any
 
 from flask import Blueprint, Response, abort, jsonify, request, send_file
 
-from api.params import ErrorResponse, parse_time
+from api.params import ErrorResponse, error, parse_time
 from common.timefmt import epoch_seconds, format_canonical, now_canonical
-from weather import archive, registry
+from weather import alerts, archive, registry
 from weather.registry import RASTER_LAYERS, VECTOR_LAYERS, RasterLayer, VectorLayer
 
 weather_bp = Blueprint('weather', __name__)
@@ -76,7 +76,7 @@ def _describe_vector(layer: VectorLayer) -> dict[str, Any]:
         'kind': 'vector',
         'label': layer.label,
         'attribution': layer.attribution,
-        'retention_ms': archive.duration_ms(layer.retention),
+        'history_ms': archive.duration_ms(layer.history) if layer.history else None,
     }
 
 
@@ -92,7 +92,8 @@ def weather_layers() -> Response:
     ``legend`` of ``{label, color}`` swatches) or ``value`` (the palette index
     is the value: ``scale`` gives ``unit``, ``offset`` and the ramp ``stops``
     as ``[value, "#rrggbb"]``) — and a ``frames`` archive summary. A vector
-    entry carries ``label`` / ``attribution`` / ``retention_ms``.
+    entry carries ``label`` / ``attribution`` and ``history_ms`` (how far back
+    its feature history reaches; null = latest snapshot only).
 
     Returns:
         ``{generated_at, layers}``.
@@ -224,3 +225,45 @@ def weather_geojson(layer: str) -> Response:
     fc = json.loads(path.read_text())
     fc['fetched_at'] = format_canonical(datetime.fromtimestamp(path.stat().st_mtime, tz=UTC))
     return jsonify(fc)
+
+
+@weather_bp.get('/api/weather/<layer>/history')
+def weather_history(layer: str) -> Response | ErrorResponse:
+    """A vector layer's features active at any point inside a span.
+
+    What a playhead over a past window reads (the latest-snapshot route above
+    only knows *now*). Each feature is slim — ``event`` / ``severity`` /
+    ``headline`` / ``areaDesc`` — and carries ``id`` plus ``start_ms`` /
+    ``end_ms``, the interval it was active over, so the caller filters to an
+    instant itself (``start_ms <= t < end_ms``) without another request.
+    Polygon-bearing features only: zone-only alerts cannot be drawn.
+
+    Args:
+        layer: The vector layer id; 404 unless it keeps a history.
+
+    Returns:
+        A FeatureCollection plus ``fetched_at`` (the last fold of the upstream
+        feed, canonical ms-UTC; null before the first). 400 unless both
+        ``start`` and ``end`` (ISO-8601, inclusive) are given and well-formed.
+    """
+    spec = VECTOR_LAYERS.get(layer)
+    if spec is None or spec.history is None:
+        abort(404)
+    start_ms, err = _bound_ms('start')
+    if err:
+        return err
+    end_ms, err = _bound_ms('end')
+    if err:
+        return err
+    if start_ms is None or end_ms is None:
+        return error('start and end are required')
+    last = alerts.summary(layer).last_ingest_ms
+    return jsonify(
+        {
+            'type': 'FeatureCollection',
+            'features': alerts.query(layer, start_ms, end_ms),
+            'fetched_at': (
+                format_canonical(datetime.fromtimestamp(last / 1000, tz=UTC)) if last else None
+            ),
+        }
+    )

@@ -65,7 +65,7 @@ describe('registry table', () => {
       kind: 'vector' as const,
       label: 'Watches & warnings',
       attribution: 'NOAA',
-      retention_ms: 1,
+      history_ms: 1,
     }
     expect(clocksFrom([raster, vector])).toEqual({
       radar: { cadenceMs: 420_000, maxAgeMs: 900_000 },

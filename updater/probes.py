@@ -196,6 +196,34 @@ def raster_cache(_conn: sqlite3.Connection) -> Freshness:
     )
 
 
+def weather_history(_conn: sqlite3.Connection, layer_id: str) -> Freshness:
+    """Freshness of one vector weather layer's rolling feature history.
+
+    Args:
+        _conn: Unused; the history is its own sidecar store.
+        layer_id: The vector layer's registry id.
+
+    Returns:
+        The last fold of the upstream feed as ``synced_at`` plus the alert
+        counts and how far back the history reaches; ``Freshness(None)``
+        before the first fold.
+    """
+    from weather import alerts
+
+    held = alerts.summary(layer_id)
+    if held.last_ingest_ms is None:
+        return Freshness(None, {'alerts': 0})
+    reach_days = (
+        round((held.last_ingest_ms - held.oldest_ms) / 86_400_000, 1)
+        if held.oldest_ms is not None
+        else 0.0
+    )
+    return Freshness(
+        _mtime_canonical(held.last_ingest_ms / 1000),
+        {'alerts': held.alerts, 'polygons': held.with_geometry, 'span_days': reach_days},
+    )
+
+
 def weather_layer(_conn: sqlite3.Connection, layer_id: str) -> Freshness:
     """Freshness of one raster weather layer's rolling archive.
 

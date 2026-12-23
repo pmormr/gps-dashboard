@@ -23,7 +23,7 @@ from typing import Any
 from common.timefmt import age_seconds, now_canonical
 from updater import probes
 from updater.probes import Freshness
-from weather.registry import RASTER_LAYERS
+from weather.registry import RASTER_LAYERS, VECTOR_LAYERS
 
 #: How a chunk updates. ``pi_run``: the Pi-side runner executes it (Phase 2+).
 #: ``staged_file``: needs a file staged by the user first (e.g. a Takeout
@@ -75,13 +75,14 @@ def _cadence_label(cadence: timedelta) -> str:
 
 
 def _weather_chunks() -> tuple[Chunk, ...]:
-    """One read-only chunk per raster weather layer, in registry order.
+    """One read-only chunk per weather archive, in registry order.
 
-    Generated so a new layer in ``weather/registry.py`` gets its archive row
-    in the ``/data`` drill-in without an entry here; the id is
+    Generated so a new layer in ``weather/registry.py`` gets its row in the
+    ``/data`` drill-in without an entry here: each raster layer's frame
+    archive, then each vector layer that keeps a feature history. The id is
     ``weather_<layer id>``.
     """
-    return tuple(
+    rasters = tuple(
         Chunk(
             id=f'weather_{layer.id}',
             label=f'{layer.label} archive',
@@ -94,6 +95,21 @@ def _weather_chunks() -> tuple[Chunk, ...]:
         )
         for layer in RASTER_LAYERS.values()
     )
+    histories = tuple(
+        Chunk(
+            id=f'weather_{layer.id}',
+            label=f'{layer.label} history',
+            section='map',
+            action='readonly',
+            cadence='~5 min when online',
+            transfer=None,
+            stale_days=None,
+            probe=partial(probes.weather_history, layer_id=layer.id),
+        )
+        for layer in VECTOR_LAYERS.values()
+        if layer.history is not None
+    )
+    return rasters + histories
 
 
 #: Display order is registry order. Staleness tiers: 45 d for the federal

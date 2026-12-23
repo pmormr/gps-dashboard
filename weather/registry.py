@@ -137,26 +137,29 @@ class RasterLayer:
 
 @dataclass(frozen=True)
 class VectorLayer:
-    """A keep-latest vector weather layer (warnings and its kin).
+    """A vector weather layer (warnings and its kin).
 
     The lightweight half of the registry: fetch a GeoJSON FeatureCollection,
-    store the latest snapshot (overwrite — no rolling archive), render as a
-    MapLibre fill/line. Off-grid it shows the last snapshot; the frontend drops
-    features past their own ``expires``.
+    overwrite the latest snapshot, render as a MapLibre fill/line. Off-grid it
+    shows the last snapshot; the frontend drops features past their own
+    ``expires``. A layer with a ``history`` window also keeps every feature it
+    has seen, with the interval it was active over.
 
     Attributes:
         id: Stable identifier — archive subdirectory + API path segment.
         label: Human name for the UI.
         source_url: The GeoJSON endpoint (api.weather.gov emits ``application/geo+json``).
         attribution: Credit string.
-        retention: How long a feature is kept after it stopped being active.
+        history: How long a feature is kept after it stopped being active
+            (the rolling store in ``weather/alerts.py`` — what a playhead over
+            a past window reads); None = keep-latest only.
     """
 
     id: str
     label: str
     source_url: str
     attribution: str
-    retention: timedelta = RETENTION
+    history: timedelta | None = None
 
 
 #: Layer one. The CONUS bbox is the plan estimate; the fetcher snaps it outward
@@ -190,6 +193,7 @@ WARNINGS = VectorLayer(
     label='Watches & warnings',
     source_url='https://api.weather.gov/alerts/active',
     attribution='NOAA/NWS',
+    history=RETENTION,
 )
 
 #: Registry of vector layers, keyed by id.
@@ -225,5 +229,5 @@ def frame_path(layer_id: str, frame_ms: int) -> Path:
 
 
 def vector_path(layer_id: str) -> Path:
-    """Path to a vector layer's keep-latest GeoJSON snapshot."""
+    """Path to a vector layer's latest GeoJSON snapshot."""
     return layer_dir(layer_id) / 'latest.geojson'

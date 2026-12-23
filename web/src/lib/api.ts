@@ -508,7 +508,8 @@ export interface WeatherVectorMeta {
   kind: 'vector'
   label: string
   attribution: string
-  retention_ms: number
+  /** How far back the feature history reaches; null = latest snapshot only. */
+  history_ms: number | null
 }
 
 /** The weather-layer registry as served. */
