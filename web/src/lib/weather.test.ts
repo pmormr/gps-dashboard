@@ -1,6 +1,49 @@
 import { describe, expect, it } from 'vitest'
 
-import { formatBytes, frameAgeLabel, needsRecenter, sliceRange } from './weather'
+import type { Feature } from 'geojson'
+
+import {
+  alertSetKey,
+  alertsAt,
+  formatBytes,
+  frameAgeLabel,
+  needsRecenter,
+  sliceRange,
+} from './weather'
+
+/** A history feature active over `[start, end)`. */
+function alert(id: string, start: number, end: number): Feature {
+  return { type: 'Feature', geometry: null as never, properties: { id, start_ms: start, end_ms: end } }
+}
+
+describe('alertsAt', () => {
+  const history = [alert('a', 100, 200), alert('b', 150, 400), alert('c', 400, 500)]
+
+  it('keeps the alerts whose interval holds the instant', () => {
+    expect(alertsAt(history, 160).map((f) => f.properties?.id)).toEqual(['a', 'b'])
+  })
+
+  it('treats the interval as closed at the start and open at the end', () => {
+    expect(alertsAt(history, 100).map((f) => f.properties?.id)).toEqual(['a'])
+    expect(alertsAt(history, 200).map((f) => f.properties?.id)).toEqual(['b'])
+    expect(alertsAt(history, 400).map((f) => f.properties?.id)).toEqual(['c'])
+  })
+
+  it('is empty outside every interval', () => {
+    expect(alertsAt(history, 50)).toEqual([])
+    expect(alertsAt(history, 500)).toEqual([])
+  })
+})
+
+describe('alertSetKey', () => {
+  it('ignores order and tells different sets apart', () => {
+    const a = alert('a', 0, 1)
+    const b = alert('b', 0, 1)
+    expect(alertSetKey([a, b])).toBe(alertSetKey([b, a]))
+    expect(alertSetKey([a])).not.toBe(alertSetKey([a, b]))
+    expect(alertSetKey([])).toBe('')
+  })
+})
 
 describe('sliceRange', () => {
   it('covers everything when the list fits the cap', () => {

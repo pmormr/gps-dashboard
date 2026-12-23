@@ -550,6 +550,20 @@ export function getWeatherFrames(layer: string, fromMs: number, toMs: number): P
 /** A vector weather layer's stored GeoJSON snapshot (mirrors /api/weather/<layer>/geojson). */
 export type WeatherGeojson = FeatureCollection & { fetched_at: string | null }
 
+/**
+ * Fetch a vector weather layer's features active at any point inside a span
+ * (mirrors /api/weather/<layer>/history). Each feature carries `start_ms` /
+ * `end_ms`, the interval it was active over.
+ *
+ * @param layer The vector layer id.
+ * @param fromMs Span start (epoch-ms, inclusive).
+ * @param toMs Span end (epoch-ms, inclusive).
+ */
+export function getWeatherHistory(layer: string, fromMs: number, toMs: number): Promise<WeatherGeojson> {
+  const query = qs({ start: new Date(fromMs).toISOString(), end: new Date(toMs).toISOString() })
+  return getJSON<WeatherGeojson>(`/api/weather/${layer}/history?${query}`)
+}
+
 /** Fetch a vector weather layer's latest GeoJSON snapshot (warnings). */
 export function getWeatherGeojson(layer: string): Promise<WeatherGeojson> {
   return getJSON<WeatherGeojson>(`/api/weather/${layer}/geojson`)

@@ -19,6 +19,7 @@
  * would refetch on every frame of the follow loop's camera).
  */
 
+import type { Feature } from 'geojson'
 import { untrack } from 'svelte'
 
 import { getWeatherFrames } from './api'
@@ -44,9 +45,12 @@ import { layers } from './stores/layers.svelte'
 import { selection } from './stores/selection.svelte'
 import { track } from './stores/track.svelte'
 import {
+  alertSetKey,
+  alertsAt,
   clearWarnings,
   type FrameRange,
   LOADED_FRAME_CAP,
+  loadWarningHistory,
   loadWarnings,
   needsRecenter,
   PLAYBACK_LOOKAHEAD,
@@ -411,23 +415,47 @@ export function mountLayerSync(getView: () => View | undefined, path: MapViewPat
     return () => view.offMoveEnd(onPlacesMoved)
   })
 
-  // Watches & warnings: the keep-latest snapshot, re-read on the fetcher's
-  // tick so a long session drops expired polygons. The snapshot is *now's*
-  // alerts, so it draws only while the axis is live — over a past window or
-  // a scrubbed playhead it would be wrong.
+  // Watches & warnings. Live, it is the latest snapshot, re-read on the
+  // fetcher's tick so a long session drops expired polygons. Off live (a past
+  // window or a scrubbed playhead) that snapshot would be wrong: the window's
+  // alert history is fetched once and the playhead filters it per instant, so
+  // playback never waits on a request.
+  let alertHistory = $state.raw<Feature[] | null>(null)
+  let paintedKey: string | null = null
+
   $effect(() => {
     const view = getView()
     if (!view) return
     if (!layers.isOn(path, 'warnings')) {
       clearWarnings(view)
       setStatus('warnings', '')
+      alertHistory = null
+      paintedKey = null
       return
     }
     if (!axis.live) {
-      clearWarnings(view)
-      setStatus('warnings', 'Current alerts only — shown while live')
+      // Entering history mode: now's polygons come down before the past's
+      // arrive. A refetch of the same mode (a live window's tick under a
+      // scrubbed playhead) keeps what is painted.
+      if (untrack(() => alertHistory) == null) {
+        clearWarnings(view)
+        paintedKey = null
+      }
+      const { from, to } = axis.window
+      loadWarningHistory(from, to)
+        .then((data) => {
+          if (!data) return
+          alertHistory = data.features
+          if (data.fetched_at == null) setStatus('warnings', 'No alert history captured yet')
+        })
+        .catch(() => {
+          alertHistory = null
+          setStatus('warnings', 'Unavailable')
+        })
       return
     }
+    alertHistory = null
+    paintedKey = null
     const run = (): void => {
       loadWarnings(view, Date.now())
         .then((result) => {
@@ -438,5 +466,20 @@ export function mountLayerSync(getView: () => View | undefined, path: MapViewPat
     run()
     const timer = setInterval(run, WARNINGS_REFRESH_MS)
     return () => clearInterval(timer)
+  })
+
+  // The history's alerts at the playhead. Repaints only when the active set
+  // changes, not on every playhead tick.
+  $effect(() => {
+    const view = getView()
+    const history = alertHistory
+    if (!view || !history || axis.live || !layers.isOn(path, 'warnings')) return
+    const active = alertsAt(history, axis.instant)
+    const key = alertSetKey(active)
+    if (key !== paintedKey) {
+      view.setWarnings({ type: 'FeatureCollection', features: active })
+      paintedKey = key
+    }
+    if (history.length) setStatus('warnings', `${active.length} of ${history.length} in window`)
   })
 }

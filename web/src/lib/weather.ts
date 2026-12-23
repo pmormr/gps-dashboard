@@ -7,9 +7,9 @@
  * the map engine into the main bundle.
  */
 
-import type { FeatureCollection } from 'geojson'
+import type { Feature, FeatureCollection } from 'geojson'
 
-import { getWeatherGeojson } from './api'
+import { getWeatherGeojson, getWeatherHistory, type WeatherGeojson } from './api'
 import type { MapView as MapViewType } from './map'
 
 type View = typeof MapViewType
@@ -102,6 +102,41 @@ export async function loadWarnings(view: View, nowMs: number): Promise<WarningsR
   const fc: FeatureCollection = { type: 'FeatureCollection', features }
   view.setWarnings(fc)
   return { count: features.length, fetchedAt: data.fetched_at }
+}
+
+/**
+ * The alerts of a loaded history that were active at an instant.
+ *
+ * @param features History features, each carrying `start_ms` / `end_ms`.
+ * @param t The instant (epoch-ms); an alert is active over `[start, end)`.
+ */
+export function alertsAt(features: readonly Feature[], t: number): Feature[] {
+  return features.filter((f) => {
+    const p = f.properties
+    return p != null && Number(p.start_ms) <= t && t < Number(p.end_ms)
+  })
+}
+
+/** An order-independent identity for a set of alerts — "did the drawn set change?". */
+export function alertSetKey(features: readonly Feature[]): string {
+  return features
+    .map((f) => String(f.properties?.id))
+    .sort()
+    .join('|')
+}
+
+/**
+ * Fetch the warnings active at any point inside a window — what a playhead
+ * off live filters per instant ({@link alertsAt}). Paints nothing itself.
+ *
+ * @param fromMs Window start (epoch-ms).
+ * @param toMs Window end (epoch-ms).
+ * @returns The history, or null when the load was superseded.
+ */
+export async function loadWarningHistory(fromMs: number, toMs: number): Promise<WeatherGeojson | null> {
+  const mine = ++warningsToken
+  const data = await getWeatherHistory('warnings', fromMs, toMs)
+  return mine === warningsToken ? data : null
 }
 
 /** Clear the warnings overlay and cancel any in-flight load. */

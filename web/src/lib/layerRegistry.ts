@@ -169,7 +169,7 @@ export const LAYERS: readonly LayerDef[] = [
     id: 'warnings',
     label: 'Watches & warnings',
     icon: '⚠',
-    hint: 'NWS storm-based polygons · current alerts, shown while live',
+    hint: 'NWS storm-based polygons · the alerts at the playhead',
     group: 'weather',
     time: 'static',
     views: ['/map', '/weather'],
