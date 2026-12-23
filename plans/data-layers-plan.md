@@ -60,14 +60,14 @@ owns the layer system, the time model, and the new layer list.
   rebuildable and stays outside the backup path.
 - **L9 — Radar retention returns to 14 days** (from the 24 h cut of
   2026-09-01: the playhead inside Map's window gives older radar a use).
-  A registry change (`retention_days`) plus the places that say 24 h
-  (`weather.ts` presets comment, the frames route docstring, the
-  `weather-fetch.service` comment, weather-plan). Order ~8 GB at the PNG8
-  frame size (~2.7 MB × ~205 frames/day).
+  **Landed 2026-12-23** (registry `retention_days=14`), ahead of P2 so the
+  archive is already filling when the playhead arrives. Order ~8 GB at the
+  PNG8 frame size (~2.7 MB × ~205 frames/day).
 - **L10 — Forecast starts with temperature**; wind/precip/snow/sky follow.
-- **L11 — Drive is a fixed preset.** No Data layers button on Drive's rail;
-  its layer set is part of the preset, and detailed looks happen on Map or
-  Trends.
+- **L11 — Drive is passive on Map's set** (user call 2026-12-23). No Data
+  layers button on Drive's rail and no set of its own: it shows what Map
+  painted under the follow camera, and the layer sync only clears what Map
+  has off. Detailed looks happen on Map or Trends.
 - **L12 — No GRIB dependency** (locked 2026-12-23). The approved dependency
   went unused: both packings in play decode in pure Python (P0 results);
   `gdal-bin` is the fallback if a later field needs a packing not worth
@@ -123,7 +123,8 @@ Rules ("clock" below = the playhead):
   needs its own window (trailing 6 h, live) or a visit would either clobber
   Map's window or show radar for last month. Map + Trends keep sharing one;
   Weather holds its own instance of the same store class.
-- **T9 — Windows may end after now.** Forecast needs
+- **T9 — Windows may end after now** (built in P4 with the first forecast
+  layer — user call 2026-12-23). Forecast needs
   `to > now`; the store's `last` mode ends at now today. A forecast
   reach (off / 24 h / 3 d / 7 d) that extends the window's right edge when a
   forecast layer is on; window presets stay the existing chips (15 m…30 d).
@@ -226,7 +227,7 @@ repo.
   Absorbs frontend.md's "Data-layers continuation" (stops-as-a-layer; trail
   color-by stays deferred).
 - **P2 — Playhead + keyed raster deck.** Time-based playhead in the TimeDock
-  (T1–T6, T8–T9), deck keyed by layer id (L4), decks stay resident while a view is hidden so
+  (T1–T6, T8), deck keyed by layer id (L4), decks stay resident while a view is hidden so
   the Weather round-trip is instant, generalized hold-don't-skip (L3). Weather
   tab becomes the preset (L2).
 - **P3 — Backend seams.** Fetch-variant per source kind (ImageServer-time,
@@ -234,8 +235,8 @@ repo.
   `/api/weather/layers` metadata (label, legend, cadence, maxAge,
   attribution), per-layer `/data` chunks, the rolling vector store (T7).
 - **P4 — Layers**, in order: rain totals → snow depth → temperature (RTMA) →
-  forecast temperature (L10), then the other forecast fields. Radar's 14-day
-  retention (L9) is independent of the rest and can land any time.
+  forecast temperature (L10, with T9's forecast reach), then the other
+  forecast fields.
 - **P5 — Docs.** Fold landed weather state into `.claude/modules/weather.md`,
   trim `weather-plan.md` (stale "2-week archive" wording, landed P0–P4 build
   log), fix frontend.md's Drive-rail line (`MAP_CHROME` gives Drive
@@ -295,7 +296,7 @@ Weather's warnings toggle and radar opacity are view-local state.
   camera-memory logic; `frontend.md` updated in place; `static/dist/` rebuilt
   and committed with the code.
 
-## P2 breakdown (drafted 2026-12-23 — walk item by item)
+## P2 breakdown (approved 2026-12-23)
 
 - **P2.1 — Frame clock, pure** (`lib/frameClock.ts` + tests): `resolve(frames,
   t, maxAge)` (T1), the lead layer = finest cadence among enabled frame layers
@@ -327,14 +328,10 @@ Weather's warnings toggle and radar opacity are view-local state.
 - **P2.8 — Resident decks**: a hidden view's decks stay loaded (cooled), so
   the Weather round-trip is instant; teardown only on toggle-off.
 - **P2.9 — Tests, docs, build**, plus the on-device playback check.
-- **Proposed to move out of P2 (needs your call):** T9's forecast reach —
-  nothing reads a window ending after now until a forecast layer exists, so
-  it fits P4 better. T7 (clock-aware warnings) already sits in P3; until then
-  warnings stay keep-latest and are drawn only while the playhead is live.
-- **Open for P2:** Drive's preset contents (L11) — today it passively shows
-  Map's set; with decks keyed, live radar + warnings under Drive becomes
-  possible. Radar's 14-day retention (L9) should land with or before P2.7,
-  when Weather's 6 h / 24 h chips go away.
+- **Moved out of P2:** T9's forecast reach → P4 (nothing reads a window
+  ending after now until a forecast layer exists). T7 (clock-aware warnings)
+  sits in P3; until then warnings stay keep-latest and are drawn only while
+  the playhead is live.
 
 ## Flagged (added during execution, not yet discussed)
 
