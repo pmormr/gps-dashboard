@@ -106,7 +106,7 @@ export class TimeAxis {
   private clockLayers(view: MapViewPath): ClockLayer[] {
     return this.frameLayers(view).flatMap((l) => {
       const frames = this.frames[l.id]
-      const clock = layerMeta.clockOf(l.id)
+      const clock = layerMeta.clockOf(layers.archiveOf(l.id))
       return frames && clock ? [{ id: l.id, frames, ...clock }] : []
     })
   }
@@ -114,7 +114,7 @@ export class TimeAxis {
   /** The frame a layer draws now (T1; live shows the newest regardless of age — T2). */
   frameFor(layer: LayerDef): number | null {
     const frames = this.frames[layer.id]
-    const clock = layerMeta.clockOf(layer.id)
+    const clock = layerMeta.clockOf(layers.archiveOf(layer.id))
     if (!frames || !clock) return null
     return frameAt(frames, this.instant, clock.maxAgeMs, this.live)
   }
@@ -122,7 +122,7 @@ export class TimeAxis {
   /** What a layer is doing at the playhead — loading, failed, a frame, or a gap. */
   statusOf(layer: LayerDef): FrameStatus {
     const frames = this.frames[layer.id]
-    const clock = layerMeta.clockOf(layer.id)
+    const clock = layerMeta.clockOf(layers.archiveOf(layer.id))
     if (this.failed[layer.id] || (!clock && layerMeta.failed)) return { kind: 'failed' }
     if (!frames || !clock) return { kind: 'loading' }
     if (!frames.length) return { kind: 'empty' }
@@ -134,7 +134,7 @@ export class TimeAxis {
   /** A layer's coverage holes across the window, for its scrubber lane. */
   gapsOf(layer: LayerDef): Span[] {
     const frames = this.frames[layer.id]
-    const clock = layerMeta.clockOf(layer.id)
+    const clock = layerMeta.clockOf(layers.archiveOf(layer.id))
     if (!frames || !clock) return []
     return coverageGaps(frames, this.window, clock.maxAgeMs)
   }

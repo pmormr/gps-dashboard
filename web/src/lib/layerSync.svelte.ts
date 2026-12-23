@@ -29,6 +29,7 @@ import { nearestIndex } from './frameClock'
 import { emptyFC, nearestByTime } from './geo'
 import { setPoiCategories, setSuppressedIds } from './labels'
 import {
+  deckSlot,
   isFrameLayer,
   LAYERS,
   type LayerDef,
@@ -86,7 +87,9 @@ function clearDisabled(view: View, path: MapViewPath): void {
   if (!layers.isOn(path, 'places')) clearPlaces(view)
   if (!layers.isOn(path, 'warnings')) clearWarnings(view)
   for (const def of LAYERS) {
-    if (isFrameLayer(def) && !layers.isOn(path, def.id)) view.setDeckHidden(def.id, true)
+    if (isFrameLayer(def) && !layers.isOn(path, def.id)) {
+      view.setDeckHidden(layers.archiveOf(def.id), true)
+    }
   }
 }
 
@@ -98,6 +101,11 @@ function clearDisabled(view: View, path: MapViewPath): void {
  * Off in this view is not the same as torn down: a deck another view loaded
  * is only *hidden* here, so returning to that view repaints from resident
  * tiles; the deck is removed when the layer is switched off where it was on.
+ *
+ * The deck is keyed by the layer's *archive* — the backend layer its frames
+ * come from — which for a layer with variants (rain's period) follows the
+ * panel's choice: picking another variant drops the old archive's deck and
+ * frame list and loads the new one's.
  *
  * @param getView Reactive getter for the engine façade.
  * @param path The routed map view.
@@ -113,6 +121,7 @@ function mountFrameLayer(
   const id = def.id
   let wasOn = false
   let token = 0
+  let lastArchive: string | null = null
 
   // The frame index for the window. Reaches back one max-age past the left
   // edge so the frame already true at the window's start resolves. Re-runs on
@@ -121,30 +130,42 @@ function mountFrameLayer(
   $effect(() => {
     const view = getView()
     if (!view) return
+    const archive = layers.archiveOf(id)
+    if (archive !== lastArchive) {
+      // Another variant was picked (here or on another view): its decks go,
+      // and the frame list of the old archive must not drive the new one.
+      for (const variant of def.variants ?? []) {
+        if (variant.archive !== archive) view.clearDeck(variant.archive)
+      }
+      if (lastArchive != null) untrack(() => axis.setFrames(id, null))
+      lastArchive = archive
+    }
     if (!layers.isOn(path, id)) {
       token++
-      if (wasOn) view.clearDeck(id)
-      else view.setDeckHidden(id, true)
+      if (wasOn) view.clearDeck(archive)
+      else view.setDeckHidden(archive, true)
       wasOn = false
       untrack(() => axis.setFrames(id, null))
       setStatus(id, '')
       return
     }
     wasOn = true
-    view.setDeckHidden(id, false)
-    const clock = layerMeta.clockOf(id)
+    view.setDeckSlot(archive, deckSlot(id))
+    view.setDeckHidden(archive, false)
+    const clock = layerMeta.clockOf(archive)
     if (!clock) {
       if (layerMeta.failed) setStatus(id, 'Unavailable')
       return
     }
     const { from, to } = axis.window
     const mine = ++token
-    getWeatherFrames(id, from - clock.maxAgeMs, to)
+    getWeatherFrames(archive, from - clock.maxAgeMs, to)
       .then((resp) => {
         if (mine !== token) return
         const frames = [...resp.frames].sort((a, b) => a - b)
         axis.setFrames(id, frames)
-        setStatus(id, frames.length ? `${frames.length} frames in window` : 'None in this window')
+        const count = `${frames.length} frame${frames.length === 1 ? '' : 's'} in window`
+        setStatus(id, frames.length ? count : 'None in this window')
       })
       .catch(() => {
         if (mine !== token) return
@@ -166,12 +187,13 @@ function mountFrameLayer(
   const applyNeighborhood = (view: View, frames: readonly number[]): void => {
     loaded = sliceRange(frames.length, center, LOADED_FRAME_CAP)
     loadedFrames = frames
-    view.setDeckFrames(id, frames.slice(loaded.start, loaded.end))
+    view.setDeckFrames(layers.archiveOf(id), frames.slice(loaded.start, loaded.end))
   }
 
   $effect(() => {
     const view = getView()
     if (!view || !layers.isOn(path, id)) return
+    const archive = layers.archiveOf(id)
     const frames = axis.framesOf(id)
     if (!frames) return
     const frame = axis.frameFor(def)
@@ -191,10 +213,10 @@ function mountFrameLayer(
     }
     // A gap resolves to null: the deck hides every frame rather than holding
     // a stale one.
-    view.showDeckFrame(id, frame)
+    view.showDeckFrame(archive, frame)
     if (axis.playhead.playing && frame != null && frames.length) {
       view.primeDeckFrames(
-        id,
+        archive,
         Array.from(
           { length: Math.min(PLAYBACK_LOOKAHEAD, frames.length - 1) },
           (_, k) => frames[(center + 1 + k) % frames.length],
@@ -204,7 +226,7 @@ function mountFrameLayer(
   })
 
   $effect(() => {
-    getView()?.setDeckOpacity(id, layers.opacityOf(id))
+    getView()?.setDeckOpacity(layers.archiveOf(id), layers.opacityOf(id))
   })
 
   $effect(() => () => {

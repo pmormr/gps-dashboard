@@ -6,7 +6,9 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  archiveFor,
   clocksFrom,
+  deckSlot,
   defaultEnabled,
   groupedLayersFor,
   isFrameLayer,
@@ -39,8 +41,21 @@ describe('registry table', () => {
     expect(layersFor('/drive')).toEqual([])
   })
 
-  it('marks radar as the one frame layer', () => {
-    expect(LAYERS.filter(isFrameLayer).map((l) => l.id)).toEqual(['radar'])
+  it('marks the raster weather layers as the frame layers', () => {
+    expect(LAYERS.filter(isFrameLayer).map((l) => l.id)).toEqual(['radar', 'rain', 'snow'])
+  })
+
+  it('stacks snow under rain under radar', () => {
+    expect(deckSlot('snow')).toBeLessThan(deckSlot('rain'))
+    expect(deckSlot('rain')).toBeLessThan(deckSlot('radar'))
+  })
+
+  it('draws a layer with variants from the chosen one, the first by default', () => {
+    const rain = layerDef('rain')
+    expect(archiveFor(rain)).toBe('rain_24h')
+    expect(archiveFor(rain, '72h')).toBe('rain_72h')
+    expect(archiveFor(rain, 'nope')).toBe('rain_24h')
+    expect(archiveFor(layerDef('radar'), '72h')).toBe('radar')
   })
 
   it('reads clocks off the served raster entries only', () => {
@@ -91,7 +106,12 @@ describe('per-view sets', () => {
     expect(map).toContain('warnings')
     expect(map).toContain('radar')
     expect(defaultEnabled('/map').has('radar')).toBe(false)
-    expect(layersFor('/weather').map((l) => l.id)).toEqual(['radar', 'warnings'])
+    expect(layersFor('/weather').map((l) => l.id)).toEqual([
+      'radar',
+      'rain',
+      'snow',
+      'warnings',
+    ])
   })
 
   it('groups a view’s layers in section order, dropping empty sections', () => {

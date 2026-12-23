@@ -27,6 +27,8 @@ export type LayerId =
   | 'drone'
   | 'places'
   | 'radar'
+  | 'rain'
+  | 'snow'
   | 'warnings'
 
 /** Panel section a layer is listed under, in display order. */
@@ -72,6 +74,21 @@ export interface LayerDef {
   defaultOn: readonly MapViewPath[]
   /** Static legend swatches (dynamic legends are built by the chip itself). */
   legend?: readonly LegendItem[]
+  /**
+   * Options of one row that are separate backend archives — rain's
+   * accumulation period (plans/data-layers-plan.md T5). The first is the
+   * default. A layer without variants is its own archive.
+   */
+  variants?: readonly LayerVariant[]
+}
+
+/** One option of a layer with variants. */
+export interface LayerVariant {
+  key: string
+  /** Chip text in the panel. */
+  label: string
+  /** The backend weather layer id whose frames this option draws. */
+  archive: string
 }
 
 /** Panel section headings, in display order. */
@@ -166,6 +183,31 @@ export const LAYERS: readonly LayerDef[] = [
     defaultOn: ['/weather'],
   },
   {
+    id: 'rain',
+    label: 'Rain totals',
+    icon: '💧',
+    hint: 'Radar + gauge estimate · the total over the period ending at the playhead',
+    group: 'weather',
+    time: 'frame',
+    views: ['/map', '/weather'],
+    defaultOn: [],
+    variants: [
+      { key: '24h', label: '24 h', archive: 'rain_24h' },
+      { key: '1h', label: '1 h', archive: 'rain_1h' },
+      { key: '72h', label: '72 h', archive: 'rain_72h' },
+    ],
+  },
+  {
+    id: 'snow',
+    label: 'Snow depth',
+    icon: '❄',
+    hint: 'Snow on the ground · daily national analysis',
+    group: 'weather',
+    time: 'frame',
+    views: ['/map', '/weather'],
+    defaultOn: [],
+  },
+  {
     id: 'warnings',
     label: 'Watches & warnings',
     icon: '⚠',
@@ -178,6 +220,29 @@ export const LAYERS: readonly LayerDef[] = [
 ]
 
 const BY_ID = new Map<LayerId, LayerDef>(LAYERS.map((l) => [l.id, l]))
+
+/**
+ * Frame layers bottom to top: a layer later in the list draws over the ones
+ * before it. Snow is ground truth under everything; radar, the fastest
+ * signal, stays on top.
+ */
+const FRAME_STACK: readonly LayerId[] = ['snow', 'rain', 'radar']
+
+/** A frame layer's draw slot (0 = bottom). */
+export function deckSlot(id: LayerId): number {
+  return Math.max(0, FRAME_STACK.indexOf(id))
+}
+
+/**
+ * The backend archive a layer draws from: its chosen variant's, or its own id.
+ *
+ * @param def The layer.
+ * @param variant The chosen variant key; unknown or absent picks the default.
+ */
+export function archiveFor(def: LayerDef, variant?: string): string {
+  if (!def.variants) return def.id
+  return (def.variants.find((v) => v.key === variant) ?? def.variants[0]).archive
+}
 
 /** Whether a layer draws one frame per instant (and so has a clock and a deck). */
 export function isFrameLayer(def: LayerDef): boolean {

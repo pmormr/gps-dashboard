@@ -1,7 +1,14 @@
 <script lang="ts">
-  import { layerDef, type LayerId, type MapViewPath } from '../lib/layerRegistry'
+  import {
+    isFrameLayer,
+    layerDef,
+    LAYERS,
+    type LayerId,
+    type MapViewPath,
+  } from '../lib/layerRegistry'
   import { LIVE_COLOR, MODE_COLORS, MODE_LEGEND } from '../lib/phone'
   import { CATEGORY_GROUPS } from '../lib/places'
+  import { layerMeta } from '../lib/stores/layerMeta.svelte'
   import { layers } from '../lib/stores/layers.svelte'
   import PoiIcon from './PoiIcon.svelte'
 
@@ -9,12 +16,24 @@
   // layer that has a legend, shown only while that layer is on. Static
   // swatches come from the registry; the phone (color-by-mode) and places
   // (selected category groups) legends are built here from their own tables.
+  // A frame layer's legend is *served* with its registry entry (the class
+  // colors of a server-colored layer) and drawn as one ramp: its swatches in
+  // order, labeled at the ends, each class's bound on hover.
   let { path }: { path: MapViewPath } = $props()
 
   /** Legend-bearing layers, in chip order. */
   const LEGEND_LAYERS: readonly LayerId[] = ['drone', 'phone', 'phoneLive', 'places']
 
   const shown = $derived(LEGEND_LAYERS.filter((id) => layers.isOn(path, id)).map(layerDef))
+
+  /** Enabled frame layers whose served entry carries a legend. */
+  const ramps = $derived(
+    LAYERS.filter((l) => isFrameLayer(l) && layers.isOn(path, l.id)).flatMap((l) => {
+      const stops = layerMeta.rasterOf(layers.archiveOf(l.id))?.legend ?? []
+      const variant = l.variants?.find((v) => v.key === layers.variantOf(l.id))
+      return stops.length ? [{ layer: l, stops, note: variant?.label }] : []
+    }),
+  )
 </script>
 
 {#each shown as layer (layer.id)}
@@ -38,5 +57,18 @@
           ><span class="legend-swatch" style:background={item.color}></span>{item.label}</span>
       {/each}
     {/if}
+  </div>
+{/each}
+{#each ramps as ramp (ramp.layer.id)}
+  <div class="legend-chip" title={ramp.layer.label}>
+    <span class="legend-chip-icon">{ramp.layer.icon}</span>
+    {#if ramp.note}<span class="legend-chip-item">{ramp.note}</span>{/if}
+    <span class="legend-chip-item">{ramp.stops[0].label}</span>
+    <span class="legend-ramp">
+      {#each ramp.stops as stop (stop.label)}
+        <span style:background={stop.color} title={`≥ ${stop.label}`}></span>
+      {/each}
+    </span>
+    <span class="legend-chip-item">{ramp.stops[ramp.stops.length - 1].label}+</span>
   </div>
 {/each}

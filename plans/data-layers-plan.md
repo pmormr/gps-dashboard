@@ -1,7 +1,9 @@
 # Data layers plan — one layer system, one panel, one time window + playhead
 
 **Status:** P0–P3 **deployed 2026-12-23** (main `53cfa70c`, both remotes);
-**P4 in progress** — see *Where we are* and *P4 breakdown*.
+**P4 in progress** — rain totals + snow depth (P4.1–P4.4) **built, committed,
+not yet pushed**; temperature (P4.5) next. See *Where we are* and *P4
+breakdown*.
 Unifies every map overlay (GPS track, phone, drone,
 places, radar, warnings, new weather layers) behind one frontend registry and
 one **Data layers** panel — the move the shared map engine made for maps — and
@@ -415,7 +417,21 @@ Open: Safari/phone check.
   sits in P3; until then warnings stay keep-latest and are drawn only while
   the playhead is live.
 
-## P4 breakdown (drafted 2026-12-23 — built under the defaults below; **calls open for review**)
+## P4 breakdown (drafted 2026-12-23 — P4.1–P4.4 built under the defaults below; **calls open for review**)
+
+**P4.1–P4.4 as built (2026-12-23):** `ArcGisLatest` + `ArcGisLatestDriver`,
+`rain_1h` / `rain_24h` / `rain_72h` / `snow` in the registry (draw order =
+registry order), `keep_empty` frames, export blocks split on both axes; on
+the frontend the `rain` row with its period picker, the `snow` row, slot
+anchors for z-order and served legend ramps. Live captures: 2.6 / 6.0 / 7.1 MB
+per rain frame, 1.7 MB snow — a month is ~11 GB of rain and ~50 MB of snow
+beside radar's ~35 GB. Checked in headless Chromium against a seeded local
+archive: stack order snow < rain < radar < warnings, the picker swaps
+archives, legends follow the period. Not checked: an hour roll-over on the
+Pi (the "replaced during capture" refusal is unit-tested only), anything on
+a phone. Seen once: a 502 on a 72 h export — the frame is simply retried on
+the next tick.
+
 
 Sources re-checked live 2026-12-23:
 

@@ -211,6 +211,18 @@
   border-radius: 50%;
   flex-shrink: 0;
 }
+/* A frame layer's class colors as one strip: equal cells, lightest to heaviest. */
+.legend-ramp {
+  display: inline-flex;
+  width: 96px;
+  height: 8px;
+  border-radius: 2px;
+  overflow: hidden;
+  pointer-events: auto;
+}
+.legend-ramp span {
+  flex: 1;
+}
 
 /* Search-results chip: the accent pin color + a clear button. */
 .legend-swatch-results {

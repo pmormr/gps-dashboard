@@ -18,7 +18,9 @@
 
 import type { Place } from '../api'
 import {
+  archiveFor,
   defaultEnabled,
+  layerDef,
   type LayerId,
   layerSetView,
   type MapViewPath,
@@ -69,6 +71,10 @@ class LayersStore {
   // engine-wide like the paint it sets. Absent = the default.
   private opacity = $state<Partial<Record<LayerId, number>>>({})
 
+  // The chosen option of a layer with variants (rain's accumulation period)
+  // — engine-wide like opacity. Absent = the layer's default.
+  private variant = $state<Partial<Record<LayerId, string>>>({})
+
   // `placeGroups` is THE POI category selection (one control by design): the
   // same category-group chips filter the places-layer pins *and* the
   // basemap's own pois marks. Default all-on — the rank×zoom pin gate
@@ -118,6 +124,21 @@ class LayersStore {
   /** Set a frame layer's opacity (0..1). */
   setOpacity(id: LayerId, value: number): void {
     this.opacity[id] = value
+  }
+
+  /** The chosen variant key of a layer with variants (its default until picked). */
+  variantOf(id: LayerId): string | undefined {
+    return this.variant[id] ?? layerDef(id).variants?.[0].key
+  }
+
+  /** Pick a layer's variant. */
+  setVariant(id: LayerId, key: string): void {
+    this.variant[id] = key
+  }
+
+  /** The backend archive a frame layer currently draws from. */
+  archiveOf(id: LayerId): string {
+    return archiveFor(layerDef(id), this.variant[id])
   }
 
   /** Whether a layer is on for the view (Drive reads Map's set). */

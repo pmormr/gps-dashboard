@@ -59,6 +59,19 @@
           </label>
           <div class="label-hint">{layer.hint}</div>
           {#if layers.status[layer.id]}<p class="label-hint">{layers.status[layer.id]}</p>{/if}
+          {#if layer.variants}
+            <div class="variant-chips" role="radiogroup" aria-label={`${layer.label} period`}>
+              {#each layer.variants as variant (variant.key)}
+                <button
+                  type="button"
+                  role="radio"
+                  class="variant-chip"
+                  class:variant-chip--on={layers.variantOf(layer.id) === variant.key}
+                  aria-checked={layers.variantOf(layer.id) === variant.key}
+                  onclick={() => layers.setVariant(layer.id, variant.key)}>{variant.label}</button>
+              {/each}
+            </div>
+          {/if}
           {#if isFrameLayer(layer)}
             <div class="label-row">
               <h4>

@@ -538,10 +538,17 @@ export const MapView = (() => {
   // megabytes per pan/zoom gesture and seconds of stall on a slow LAN uplink.
   // movestart cools; the map's idle event re-warms (see decksIdleWarm).
   const decks = new Map<string, Deck>()
+  // Draw order between decks: each deck's frame layers are inserted under
+  // its slot's anchor (an empty, invisible layer), so a higher slot always
+  // draws over a lower one however their frames come and go. A slot outlives
+  // its deck, like opacity.
+  const deckSlots = new Map<string, number>()
   // Opacity outlives its deck: a layer toggled off and on again (clearDeck
   // then a fresh deck) keeps the opacity the panel last set.
   const deckOpacity = new Map<string, number>()
   const DECK_DEFAULT_OPACITY = 0.8
+  // Draw slots available to decks (bottom to top) — one per frame layer, with room to grow.
+  const DECK_SLOTS = 8
 
   // Warnings overlay (vector): active NWS alert polygons, colored by severity.
   // Always-present source (empty until the Weather view pushes data), the
@@ -900,6 +907,14 @@ export const MapView = (() => {
 
       // Weather deck frames (raster, below the labels). Re-added after a style
       // swap; the shown frame + opacity come from each deck's retained state.
+      for (let slot = 0; slot < DECK_SLOTS; slot++) {
+        if (!m.getLayer(deckSlotId(slot))) {
+          m.addLayer(
+            { id: deckSlotId(slot), type: 'background', layout: { visibility: 'none' } },
+            firstSymbolLayerId(m),
+          )
+        }
+      }
       for (const deck of decks.values()) for (const f of deck.frames) addDeckLayer(m, deck, f)
 
       // Warnings polygons above the radar (both below labels): a faint
@@ -1190,6 +1205,24 @@ export const MapView = (() => {
     return `wx-${deck.layer}-${frame}`
   }
 
+  function deckSlotId(slot: number): string {
+    return `wx-slot-${slot}`
+  }
+
+  /** The layer a deck's frames are inserted under: its slot anchor, else the labels. */
+  function deckBeforeId(m: MlMap, deck: Deck): string | undefined {
+    const anchor = deckSlotId(Math.min(deckSlots.get(deck.layer) ?? 0, DECK_SLOTS - 1))
+    return m.getLayer(anchor) ? anchor : firstSymbolLayerId(m)
+  }
+
+  /**
+   * Set a deck's draw slot (0 = bottom). Applies to frame layers added from
+   * now on — call it before the deck's first frames load.
+   */
+  function setDeckSlot(layer: string, slot: number): void {
+    deckSlots.set(layer, slot)
+  }
+
   function deckSourceSpec(deck: Deck, frame: number): maplibregl.RasterSourceSpecification {
     return {
       type: 'raster',
@@ -1223,7 +1256,7 @@ export const MapView = (() => {
             'raster-fade-duration': 0,
           },
         },
-        firstSymbolLayerId(m),
+        deckBeforeId(m, deck),
       )
     }
   }
@@ -1294,6 +1327,11 @@ export const MapView = (() => {
   function deckSwapPending(): boolean {
     for (const deck of decks.values()) if (deckPending(deck)) return true
     return false
+  }
+
+  /** The weather layers (deck frames, slot anchors, warnings) bottom to top — for checks. */
+  function getDeckLayerOrder(): string[] {
+    return map ? map.getLayersOrder().filter((id) => id.startsWith('wx-')) : []
   }
 
   /** The frame a deck currently renders at its opacity (null = none landed yet). */
@@ -2102,6 +2140,8 @@ export const MapView = (() => {
     setDeckPlayback,
     primeDeckFrames,
     deckSwapPending,
+    setDeckSlot,
+    getDeckLayerOrder,
     getDeckShownFrame,
     clearDeck,
     onDeckLoad,

@@ -3,6 +3,7 @@
 
   import { getGpsdLive } from '../lib/api'
   import type { MapView as MapViewType } from '../lib/map'
+  import LayerLegends from './LayerLegends.svelte'
   import './map.css'
 
   // Weather view: a preset over the shared map engine, not a subsystem of its
@@ -41,5 +42,8 @@
 <div class="map-region">
   <div class="map-chrome-tl">
     <button class="map-fab" title="Center the map on the van" onclick={centerOnVan}>⌖</button>
+    <div class="map-legend-chips">
+      <LayerLegends path="/weather" />
+    </div>
   </div>
 </div>

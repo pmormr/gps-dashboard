@@ -211,6 +211,18 @@ all chrome is idiomatic Svelte, with stores as the seam (UI intent → engine fa
   gap shows nothing. One clock per view advances the playhead a lead frame per dwell,
   **only while no deck has a swap pending** (`deckSwapPending()`), so speed is a
   minimum dwell however many frame layers are on. Traps:
+  - **A deck is keyed by its archive, not its row.** A layer with `variants` (rain's
+    accumulation period — one panel row, three backend archives) draws from
+    `layers.archiveOf(id)`; the clock, the frames fetch and every `view.*Deck*` call
+    take that archive, while the axis, status and opacity stay keyed by the row id.
+    Picking another variant clears the sibling archives' decks and the row's frame
+    list before the new one loads.
+  - **Draw order is by slot, not by load order.** `deckSlot(id)` (`FRAME_STACK`:
+    snow < rain < radar) names an invisible anchor layer (`wx-slot-N`) each deck
+    inserts its frames under; warnings sit above every slot.
+    `__vanos.map.getDeckLayerOrder()` lists the stack for checks.
+  - **Frame-layer legends are served.** `LayerLegends` draws a ramp chip from the
+    raster entry's `legend` (`layerMeta.rasterOf`); it is mounted on Map and Weather.
   - **Off in this view ≠ torn down.** A deck another view loaded is *hidden*
     (`setDeckHidden` — sources and tiles kept), so the Weather round-trip repaints
     instantly; `clearDeck` runs only when the layer is switched off where it was on.
