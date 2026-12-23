@@ -8,8 +8,12 @@ import {
   type ClockLayer,
   coverageGaps,
   firstInWindow,
+  frameAt,
+  gapAt,
   leadLayer,
+  nearestIndex,
   newestFrame,
+  nextPlayInstant,
   resolveFrame,
   stepInstant,
 } from './frameClock'
@@ -120,5 +124,53 @@ describe('coverageGaps', () => {
       { from: 40 * MIN, to: 60 * MIN },
     ])
     expect(coverageGaps([], { from: 0, to: 10 * MIN }, MAX_AGE)).toEqual([{ from: 0, to: 10 * MIN }])
+  })
+})
+
+describe('frameAt', () => {
+  it('is strict off-live and newest-regardless while live', () => {
+    expect(frameAt(FRAMES, 50 * MIN, MAX_AGE, false)).toBeNull()
+    expect(frameAt(FRAMES, 500 * MIN, MAX_AGE, true)).toBe(67 * MIN)
+  })
+})
+
+describe('nearestIndex', () => {
+  it('centers on the closest frame, also inside a gap', () => {
+    expect(nearestIndex(FRAMES, 8 * MIN)).toBe(1)
+    expect(nearestIndex(FRAMES, 30 * MIN)).toBe(2)
+    expect(nearestIndex(FRAMES, 50 * MIN)).toBe(3)
+    expect(nearestIndex(FRAMES, -5 * MIN)).toBe(0)
+    expect(nearestIndex(FRAMES, 999 * MIN)).toBe(4)
+  })
+})
+
+describe('nextPlayInstant', () => {
+  const radar: ClockLayer = { id: 'radar', frames: FRAMES, cadenceMs: 7 * MIN, maxAgeMs: MAX_AGE }
+  const window = { from: 0, to: 70 * MIN }
+
+  it('advances one lead frame', () => {
+    expect(nextPlayInstant([radar], 7 * MIN, window)).toBe(14 * MIN)
+  })
+
+  it('wraps to the window start from the last frame — and from a parked playhead', () => {
+    expect(nextPlayInstant([radar], 67 * MIN, window)).toBe(0)
+    expect(nextPlayInstant([radar], 70 * MIN, window)).toBe(0)
+  })
+
+  it('has nothing to play without frames in the window', () => {
+    expect(nextPlayInstant([radar], 0, { from: 200 * MIN, to: 300 * MIN })).toBeNull()
+    expect(nextPlayInstant([], 0, window)).toBeNull()
+  })
+})
+
+describe('gapAt', () => {
+  const window = { from: 0, to: 100 * MIN }
+
+  it('names the hole the playhead sits in', () => {
+    expect(gapAt(FRAMES, window, MAX_AGE, 40 * MIN)).toEqual({ from: 29 * MIN, to: 60 * MIN })
+  })
+
+  it('is null where a frame covers the playhead', () => {
+    expect(gapAt(FRAMES, window, MAX_AGE, 10 * MIN)).toBeNull()
   })
 })

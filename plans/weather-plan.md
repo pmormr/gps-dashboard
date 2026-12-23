@@ -1,5 +1,12 @@
 # Weather subsystem plan (radar first)
 
+> **Frontend note (2026-12-23):** the `/weather` view described below — its own
+> scrubber, window chips and view-local clock — was replaced by the shared
+> layer registry, time axis and playhead (`plans/data-layers-plan.md` P1–P2;
+> current state in `.claude/modules/frontend.md`). The capture pipeline, the
+> source facts and the deck's swap/warm traps here still hold; the function
+> names moved from `…Radar…` to `…Deck…`.
+
 **Status:** shaped 2026-07-28; refined + verified against the live service; then
 **P0–P4 built + live-verified 2026-07-28 (session three), then deployed +
 validated on the Pi 2026-07-28 (session four).** Radar (raster) +

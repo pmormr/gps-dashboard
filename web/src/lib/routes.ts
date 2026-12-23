@@ -161,8 +161,12 @@ export const RAIL_PANELS: Record<RailPanel, { icon: string; label: string }> = {
 export interface MapChromeDef {
   /** Rail panels, top to bottom; a one-entry list renders a single button. */
   rail: RailPanel[]
-  /** Mount the shared TimeDock as the map's bottom overlay. */
-  timeDock?: boolean
+  /**
+   * Mount the TimeDock as the map's bottom overlay: `gps` is the full dock on
+   * the global window (density strip, bookmark/save); `clock` is the window
+   * picker + playhead only, on the view's own window.
+   */
+  timeDock?: 'gps' | 'clock'
 }
 
 /**
@@ -175,7 +179,7 @@ export interface MapChromeDef {
  * is Map's (no Data layers button — plans/data-layers-plan.md L11).
  */
 export const MAP_CHROME: Record<MapViewPath, MapChromeDef> = {
-  '/map': { rail: ['data', 'style', 'inspect'], timeDock: true },
+  '/map': { rail: ['data', 'style', 'inspect'], timeDock: 'gps' },
   '/drive': { rail: ['drive', 'style'] },
-  '/weather': { rail: ['data', 'style'] },
+  '/weather': { rail: ['data', 'style'], timeDock: 'clock' },
 }

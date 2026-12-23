@@ -272,6 +272,12 @@ interface Deck {
   opacity: number
   /** Whether every loaded frame is visible (preloading) — see applyDeckWarm. */
   warm: boolean
+  /**
+   * Resident but not drawn: every frame layer invisible, sources (and their
+   * cached tiles) kept — the routed view has the layer off, and showing it
+   * again on the view that has it on is instant.
+   */
+  hidden: boolean
   swapTimer: ReturnType<typeof setTimeout> | null
 }
 
@@ -1172,6 +1178,7 @@ export const MapView = (() => {
         target: null,
         opacity: deckOpacity.get(layer) ?? DECK_DEFAULT_OPACITY,
         warm: false,
+        hidden: false,
         swapTimer: null,
       }
       decks.set(layer, deck)
@@ -1222,6 +1229,7 @@ export const MapView = (() => {
   }
 
   function deckLayerVisibility(deck: Deck, frame: number): 'visible' | 'none' {
+    if (deck.hidden) return 'none'
     return deck.warm || frame === deck.shown || frame === deck.target ? 'visible' : 'none'
   }
 
@@ -1234,9 +1242,22 @@ export const MapView = (() => {
     }
   }
 
-  /** Whether a deck's requested frame hasn't rendered yet. */
+  /** Whether a deck's requested frame hasn't rendered yet (a hidden deck never is). */
   function deckPending(deck: Deck): boolean {
-    return deck.target != null && deck.target !== deck.shown
+    return !deck.hidden && deck.target != null && deck.target !== deck.shown
+  }
+
+  /**
+   * Hide a deck without unloading it, or bring it back. Hidden, none of its
+   * layers draw or fetch; its sources stay, so un-hiding repaints from
+   * resident tiles. A no-op for a layer with no deck.
+   */
+  function setDeckHidden(layer: string, hidden: boolean): void {
+    const deck = decks.get(layer)
+    if (!deck || deck.hidden === hidden) return
+    deck.hidden = hidden
+    // Comes back cold (shown frame only); the next idle re-warms the rest.
+    applyDeckWarm(deck, false)
   }
 
   // Re-warm on the map's idle event — the only warm trigger. Idle means
@@ -1252,7 +1273,7 @@ export const MapView = (() => {
   function decksIdleWarm(): void {
     if (deckPlayback) return
     for (const deck of decks.values()) {
-      if (!deck.frames.length || deck.warm || deckPending(deck)) continue
+      if (deck.hidden || !deck.frames.length || deck.warm || deckPending(deck)) continue
       applyDeckWarm(deck, true)
     }
   }
@@ -1285,6 +1306,7 @@ export const MapView = (() => {
   function primeDeckFrames(layer: string, frames: number[]): void {
     const deck = decks.get(layer)
     if (!map || !deck) return
+    if (deck.hidden) return
     for (const f of frames) {
       const id = deckLayerId(deck, f)
       if (map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'visible') {
@@ -1345,6 +1367,7 @@ export const MapView = (() => {
       return
     }
     if (frame === deck.shown) return // cancelled jump — idle re-warms
+    if (deck.hidden) return // un-hiding re-requests the frame
     const id = deckLayerId(deck, frame)
     // Not in the loaded set yet — the driver recenters the neighborhood and
     // setDeckFrames arms the swap once the layer exists.
@@ -2075,6 +2098,7 @@ export const MapView = (() => {
     setDeckFrames,
     showDeckFrame,
     setDeckOpacity,
+    setDeckHidden,
     setDeckPlayback,
     primeDeckFrames,
     deckSwapPending,

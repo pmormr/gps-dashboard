@@ -8,28 +8,44 @@
  * so entering a view repaints exactly its own set and nothing a previous view
  * enabled lingers on the keep-alive engine.
  *
- * Two layers are driven elsewhere on purpose: radar's frames follow the
- * Weather view's own scrubber until the shared playhead exists, and Drive is
- * passive — it shows what Map painted under a follow camera, so here it only
- * clears what Map's set has off (a live places sync would refetch on every
- * frame of the follow loop's camera).
+ * Frame layers (radar and the rasters after it) get a second kind of driver:
+ * each loads the frame index for the view's window and shows the one frame
+ * answering the playhead, and a single clock advances the playhead while
+ * playing — only between landed swaps, across every enabled deck, so a slow
+ * link slows the loop instead of dropping frames.
+ *
+ * Drive is passive on purpose — it shows what Map painted under a follow
+ * camera, so here it only clears what Map's set has off (a live places sync
+ * would refetch on every frame of the follow loop's camera).
  */
 
 import { untrack } from 'svelte'
 
+import { getWeatherFrames } from './api'
 import { setDroneEnabled } from './drone'
 import { errMsg } from './errors'
+import { nearestIndex } from './frameClock'
 import { emptyFC, nearestByTime } from './geo'
 import { setPoiCategories, setSuppressedIds } from './labels'
-import type { LayerId, MapViewPath } from './layerRegistry'
+import { LAYERS, type LayerDef, type LayerId, type MapViewPath } from './layerRegistry'
 import type { MapView as MapViewType } from './map'
 import { clearPhone, clearPhoneLive, syncPhone, syncPhoneLive } from './phone'
 import { clearPlaces, expandGroups, syncPlaces } from './places'
 import { annotations } from './stores/annotations.svelte'
+import { axisFor, type TimeAxis } from './stores/axis.svelte'
 import { layers } from './stores/layers.svelte'
 import { selection } from './stores/selection.svelte'
 import { track } from './stores/track.svelte'
-import { clearWarnings, loadWarnings } from './weather'
+import {
+  clearWarnings,
+  type FrameRange,
+  LOADED_FRAME_CAP,
+  loadWarnings,
+  needsRecenter,
+  PLAYBACK_LOOKAHEAD,
+  RECENTER_MARGIN,
+  sliceRange,
+} from './weather'
 
 type View = typeof MapViewType
 
@@ -38,6 +54,9 @@ const PHONE_LIVE_REFRESH_MS = 60_000
 
 /** How often the warnings snapshot re-reads while on (the fetcher's own tick). */
 const WARNINGS_REFRESH_MS = 5 * 60_000
+
+/** Throttle for recentering a deck's loaded neighborhood on the playhead. */
+const RECENTER_THROTTLE_MS = 150
 
 /** Write a layer's panel status line without subscribing the calling effect. */
 function setStatus(id: LayerId, text: string): void {
@@ -55,6 +74,166 @@ function clearDisabled(view: View, path: MapViewPath): void {
   if (!layers.isOn(path, 'drone')) void setDroneEnabled(view, false)
   if (!layers.isOn(path, 'places')) clearPlaces(view)
   if (!layers.isOn(path, 'warnings')) clearWarnings(view)
+  for (const def of LAYERS) {
+    if (def.clock && !layers.isOn(path, def.id)) view.setDeckHidden(def.id, true)
+  }
+}
+
+/**
+ * Drive one frame layer's deck for a view: load the window's frame index,
+ * keep a neighborhood of it around the playhead loaded as raster sources, and
+ * show the frame the axis resolves.
+ *
+ * Off in this view is not the same as torn down: a deck another view loaded
+ * is only *hidden* here, so returning to that view repaints from resident
+ * tiles; the deck is removed when the layer is switched off where it was on.
+ *
+ * @param getView Reactive getter for the engine façade.
+ * @param path The routed map view.
+ * @param axis The view's time axis.
+ * @param def The frame layer (carries its clock contract).
+ */
+function mountFrameLayer(
+  getView: () => View | undefined,
+  path: MapViewPath,
+  axis: TimeAxis,
+  def: LayerDef,
+): void {
+  const id = def.id
+  const maxAgeMs = def.clock?.maxAgeMs ?? 0
+  let wasOn = false
+  let token = 0
+
+  // The frame index for the window. Reaches back one max-age past the left
+  // edge so the frame already true at the window's start resolves. Re-runs on
+  // every window change, including a live window's 30 s tick.
+  $effect(() => {
+    const view = getView()
+    if (!view) return
+    if (!layers.isOn(path, id)) {
+      token++
+      if (wasOn) view.clearDeck(id)
+      else view.setDeckHidden(id, true)
+      wasOn = false
+      untrack(() => axis.setFrames(id, null))
+      setStatus(id, '')
+      return
+    }
+    wasOn = true
+    view.setDeckHidden(id, false)
+    const { from, to } = axis.window
+    const mine = ++token
+    getWeatherFrames(id, from - maxAgeMs, to)
+      .then((resp) => {
+        if (mine !== token) return
+        const frames = [...resp.frames].sort((a, b) => a - b)
+        axis.setFrames(id, frames)
+        setStatus(id, frames.length ? `${frames.length} frames in window` : 'None in this window')
+      })
+      .catch(() => {
+        if (mine !== token) return
+        axis.setFailed(id)
+        setStatus(id, 'Unavailable')
+      })
+  })
+
+  // The loaded neighborhood: a slice of the frame list around the playhead
+  // (LOADED_FRAME_CAP) is all that exists as map sources, which bounds layer
+  // count, warm fetch and GPU textures whatever the window. A new frame list
+  // applies at once; a drifting playhead recenters on a throttle — a pending
+  // timer isn't reset by further ticks, so playback and drag-scrubbing still
+  // recenter every 150 ms instead of starving until the motion stops.
+  let loaded: FrameRange = { start: 0, end: 0 }
+  let loadedFrames: readonly number[] | undefined
+  let center = 0
+  let recenterTimer: ReturnType<typeof setTimeout> | null = null
+  const applyNeighborhood = (view: View, frames: readonly number[]): void => {
+    loaded = sliceRange(frames.length, center, LOADED_FRAME_CAP)
+    loadedFrames = frames
+    view.setDeckFrames(id, frames.slice(loaded.start, loaded.end))
+  }
+
+  $effect(() => {
+    const view = getView()
+    if (!view || !layers.isOn(path, id)) return
+    const frames = axis.framesOf(id)
+    if (!frames) return
+    const frame = axis.frameFor(def)
+    center = nearestIndex(frames, frame ?? axis.instant)
+    if (frames !== loadedFrames) {
+      applyNeighborhood(view, frames)
+    } else if (
+      needsRecenter(loaded, frames.length, center, RECENTER_MARGIN) &&
+      recenterTimer == null
+    ) {
+      recenterTimer = setTimeout(() => {
+        recenterTimer = null
+        const now = getView()
+        const list = untrack(() => axis.framesOf(id))
+        if (now && list) applyNeighborhood(now, list)
+      }, RECENTER_THROTTLE_MS)
+    }
+    // A gap resolves to null: the deck hides every frame rather than holding
+    // a stale one.
+    view.showDeckFrame(id, frame)
+    if (axis.playhead.playing && frame != null && frames.length) {
+      view.primeDeckFrames(
+        id,
+        Array.from(
+          { length: Math.min(PLAYBACK_LOOKAHEAD, frames.length - 1) },
+          (_, k) => frames[(center + 1 + k) % frames.length],
+        ),
+      )
+    }
+  })
+
+  $effect(() => {
+    getView()?.setDeckOpacity(id, layers.opacityOf(id))
+  })
+
+  $effect(() => () => {
+    if (recenterTimer) clearTimeout(recenterTimer)
+  })
+}
+
+/**
+ * Run the view's clock: while playing, move the playhead one lead-layer frame
+ * per dwell — but only once every enabled deck's last requested frame has
+ * rendered, so the speed is a *minimum* dwell.
+ *
+ * @param getView Reactive getter for the engine façade.
+ * @param path The routed map view.
+ * @param axis The view's time axis.
+ */
+function mountClock(getView: () => View | undefined, path: MapViewPath, axis: TimeAxis): void {
+  // Playback mode: swaps prefer the drain signal and the idle warm yields to
+  // the lookahead priming (map.ts setDeckPlayback).
+  $effect(() => {
+    getView()?.setDeckPlayback(axis.playhead.playing)
+  })
+
+  $effect(() => {
+    if (!axis.playhead.playing) return
+    const timer = setInterval(() => {
+      const view = getView()
+      if (!view || view.deckSwapPending()) return
+      const next = axis.nextInstant(path)
+      if (next == null) axis.playhead.playing = false
+      else axis.playhead.seek(next)
+    }, axis.playhead.speed.dwellMs)
+    return () => clearInterval(timer)
+  })
+
+  // With no frame layer on there is nothing to scrub: the playhead returns
+  // to the window's end.
+  $effect(() => {
+    if (!axis.frameLayers(path).length) untrack(() => axis.playhead.park())
+  })
+
+  // Leaving the view pauses; the scrubbed instant is kept for the return.
+  $effect(() => () => {
+    axis.playhead.playing = false
+  })
 }
 
 /**
@@ -94,6 +273,10 @@ export function mountLayerSync(getView: () => View | undefined, path: MapViewPat
       setSuppressedIds(view, 'search', [])
     })
   }
+
+  const axis = axisFor(path)
+  for (const def of LAYERS) if (def.clock) mountFrameLayer(getView, path, axis, def)
+  mountClock(getView, path, axis)
 
   // GPS track — the shared track store's window. The camera refits once per
   // window fetch, not per mount: `refit` is consumed here, so returning to a
@@ -216,13 +399,20 @@ export function mountLayerSync(getView: () => View | undefined, path: MapViewPat
   })
 
   // Watches & warnings: the keep-latest snapshot, re-read on the fetcher's
-  // tick so a long session drops expired polygons.
+  // tick so a long session drops expired polygons. The snapshot is *now's*
+  // alerts, so it draws only while the axis is live — over a past window or
+  // a scrubbed playhead it would be wrong.
   $effect(() => {
     const view = getView()
     if (!view) return
     if (!layers.isOn(path, 'warnings')) {
       clearWarnings(view)
       setStatus('warnings', '')
+      return
+    }
+    if (!axis.live) {
+      clearWarnings(view)
+      setStatus('warnings', 'Current alerts only — shown while live')
       return
     }
     const run = (): void => {

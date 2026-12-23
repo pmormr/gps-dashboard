@@ -10,7 +10,7 @@
   // The Data-layers rail-panel content, rendered from the layer registry: one
   // row per layer the routed view offers (toggle, hint, status), grouped by
   // section, plus the controls a layer owns — places' category chips and
-  // density, radar's opacity. A toggle only flips the view's enabled set; the
+  // density, a frame layer's opacity. A toggle only flips the view's enabled set; the
   // sync drivers (layerSync.svelte.ts) do the fetching and painting. Map
   // *style* is a separate rail panel (MapStyle.svelte); legends live on-map
   // as chips (LayerLegends.svelte). The rail owns open/close; this is
@@ -54,16 +54,19 @@
           </label>
           <div class="label-hint">{layer.hint}</div>
           {#if layers.status[layer.id]}<p class="label-hint">{layers.status[layer.id]}</p>{/if}
-          {#if layer.id === 'radar'}
+          {#if layer.clock}
             <div class="label-row">
-              <h4>Opacity <span class="label-val">{Math.round(layers.radarOpacity * 100)}%</span></h4>
+              <h4>
+                Opacity <span class="label-val">{Math.round(layers.opacityOf(layer.id) * 100)}%</span>
+              </h4>
               <input
                 type="range"
                 min="0.2"
                 max="1"
                 step="0.05"
-                bind:value={layers.radarOpacity}
-                aria-label="Radar opacity"
+                value={layers.opacityOf(layer.id)}
+                oninput={(e) => layers.setOpacity(layer.id, Number(e.currentTarget.value))}
+                aria-label={`${layer.label} opacity`}
               />
             </div>
           {/if}

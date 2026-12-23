@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Annotation } from '../lib/api'
   import { annotations } from '../lib/stores/annotations.svelte'
-  import { PRESETS, selection } from '../lib/stores/selection.svelte'
+  import { PRESETS, selection, type SelectionStore } from '../lib/stores/selection.svelte'
 
   // Compact window picker (trigger + popover) for the Selection axis. No mode
   // tabs, no Around, no Last-window form — presets and
@@ -12,8 +12,13 @@
 
   // `placement` picks the desktop popover direction: 'up' for a bottom-anchored
   // trigger (the Map timeline), 'down' for a top-anchored one (Trends). Mobile is a
-  // bottom sheet regardless.
-  let { placement = 'up' }: { placement?: 'up' | 'down' } = $props()
+  // bottom sheet regardless. `sel` is the window being picked — the global
+  // Selection unless a view owns its own (the Weather preset); saved windows
+  // jump the global axis, so only its picker lists them.
+  let {
+    placement = 'up',
+    sel = selection,
+  }: { placement?: 'up' | 'down'; sel?: SelectionStore } = $props()
 
   let open = $state(false)
   let fromStr = $state('')
@@ -29,7 +34,7 @@
   }
 
   function openPop(): void {
-    const r = selection.range
+    const r = sel.range
     fromStr = dtLocal(r.from)
     toStr = dtLocal(r.to)
     annotations.reload()
@@ -57,18 +62,18 @@
 
   /** Preset chip — a live trailing window of the given width. Immediate. */
   function applyPreset(ms: number): void {
-    selection.setPicker({ mode: 'last', windowMs: ms, live: true, anchor: null })
+    sel.setPicker({ mode: 'last', windowMs: ms, live: true, anchor: null })
     open = false
   }
 
   /** Live on = resume following now at the current window width; off = freeze here. */
   function toggleLive(): void {
-    if (selection.live) {
-      selection.setPicker({ mode: 'last', anchor: new Date(), live: false })
+    if (sel.live) {
+      sel.setPicker({ mode: 'last', anchor: new Date(), live: false })
     } else {
-      selection.setPicker({
+      sel.setPicker({
         mode: 'last',
-        windowMs: selection.range.windowMs,
+        windowMs: sel.range.windowMs,
         anchor: null,
         live: true,
       })
@@ -83,7 +88,7 @@
       alert('"From" must be before "To".')
       return
     }
-    selection.setRange(from, to)
+    sel.setRange(from, to)
     open = false
   }
 </script>
@@ -91,7 +96,7 @@
 <div class="tp">
   <button class="timepicker-trigger" type="button" onclick={toggle}>
     <span class="timepicker-trigger-icon">⏱</span>
-    <span class="timepicker-trigger-label">{selection.label}</span>
+    <span class="timepicker-trigger-label">{sel.label}</span>
     <span class="timepicker-trigger-caret">▾</span>
   </button>
 
@@ -110,7 +115,7 @@
       </div>
 
       <label class="timepicker-live-row">
-        <input type="checkbox" checked={selection.live} onchange={toggleLive} />
+        <input type="checkbox" checked={sel.live} onchange={toggleLive} />
         <span>Live — window follows now, auto-refresh</span>
       </label>
 
@@ -119,7 +124,7 @@
         <label><span>To</span><input type="datetime-local" bind:value={toStr} /></label>
       </div>
 
-      {#if annotations.list.length}
+      {#if sel === selection && annotations.list.length}
         <div class="timepicker-saved">
           <div class="timepicker-saved-head">Saved windows</div>
           <div class="timepicker-saved-list">

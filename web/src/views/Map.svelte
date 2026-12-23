@@ -8,6 +8,7 @@
   import { setSuppressedIds } from '../lib/labels'
   import type { MapView as MapViewType, BasemapPoiHit } from '../lib/map'
   import { annotations } from '../lib/stores/annotations.svelte'
+  import { mainAxis } from '../lib/stores/axis.svelte'
   import { layers } from '../lib/stores/layers.svelte'
   import { selection } from '../lib/stores/selection.svelte'
   import { track } from '../lib/stores/track.svelte'
@@ -107,10 +108,12 @@
     return dBefore <= dAfter ? before : after
   }
 
-  // Hover-scrub (time → space): a ghost dot at the hovered strip moment's position.
+  // Time → space: a ghost dot where the van was at the hovered strip moment,
+  // or — with nothing hovered — at a scrubbed playhead, which ties the frame
+  // layers' instant to the trail ("the weather when I drove this").
   $effect(() => {
     if (!view) return
-    const ms = track.hoverMs
+    const ms = track.hoverMs ?? (mainAxis.playhead.parked ? null : mainAxis.instant)
     const p = ms != null ? nearestByTimeFast(track.points, ms) : null
     if (p) view.setGhost(p.lat, p.lon)
     else view.clearGhost()

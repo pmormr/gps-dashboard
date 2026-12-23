@@ -49,14 +49,14 @@ below that — measure via CDP, don't trust narrow screenshots.)
   view-local state stays in the view.** The engine and the `layers`/`selection` stores
   are singletons, so the right icon rail over them (🗂 Data layers · 🎨 Map style · 📊
   Inspect) and the Map's TimeDock overlay are *declared per map route* rather than
-  re-rendered by each view — Map: all three + the dock; Weather: 🗂 + 🎨; Drive: 🧭
-  Drive HUD + 🎨 (kept short — a column would cover the town-compass marks along the
-  top-right edge). Keyed by path, so panels default closed on every route change. The
+  re-rendered by each view — Map: all three + the full dock; Weather: 🗂 + 🎨 + the
+  clock-only dock (`timeDock: 'gps' | 'clock'`); Drive: 🧭 Drive HUD + 🎨 (kept short —
+  a column would cover the town-compass marks along the top-right edge). Keyed by path, so panels default closed on every route change. The
   label hook (`hookLabels`) and the **layer sync drivers** (see **Data layers** below)
   install here, so a fresh load landing on any map view applies label settings and
   paints that view's layers. Views keep their own chrome: Map's annotations / ⊕ /
-  legends, Drive's HUD + compass, Weather's radar scrubber (a *different* axis — 7-min
-  frames, a loop — until the shared playhead lands, `plans/data-layers-plan.md` P2).
+  legends, Drive's HUD + compass; Weather has only its ⌖ van-center button — it is a
+  *preset* (weather layers on, its own window, its own camera), not a subsystem.
 - **Cross-tab faults** (`web/src/lib/faults.ts`) — `activeFaults(status)` is the one place
   that decides what counts as a fault and how it reads; Home's panels and the Shell's
   fault strip both call it. Shell runs its own 30 s `/api/status` poll so a fault shows on
@@ -151,7 +151,9 @@ all chrome is idiomatic Svelte, with stores as the seam (UI intent → engine fa
   the pose). Basemaps + terrain DEM draping live in **`.claude/modules/basemaps.md`**.
 - **TimeDock** (`TimeDock.svelte` + `TimePicker.svelte`) — the **shared** Selection-axis
   chrome (rendered by Map as the bottom overlay and by Trends above its chart — one
-  interaction grammar on one axis): picker trigger, nav cluster (`◀ ⊖ ▶`, `↩` when
+  interaction grammar on one axis; it takes its axis as a prop, and Weather mounts it
+  with `gps={false}` — picker, nav and the playhead bar, without the density strip,
+  the shared track fetch, or bookmark/save): picker trigger, nav cluster (`◀ ⊖ ▶`, `↩` when
   history is non-empty, LIVE pill / Go-Live button), the strip, status, and the action
   row (**💾 Save window** = name the current window → a range annotation, works with zero
   points; **📍 Bookmark Here**, Live only). The picker popover is compact: preset chips +
@@ -187,8 +189,37 @@ all chrome is idiomatic Svelte, with stores as the seam (UI intent → engine fa
   - **Loaders carry supersede tokens** (`phone.ts`, `places.ts`, `drone.ts`,
     `weather.ts` warnings): a fetch resolving after its layer was cleared must paint
     nothing, or it resurfaces on the next view.
-  - Radar is still driven by `Weather.svelte` (its frames follow the view's scrubber);
-    the row only gates load/teardown and opacity lives in the `layers` store.
+- **Time axes + playhead** — a window is a *range*, the playhead an *instant* inside
+  it. `stores/axis.svelte.ts` pairs a Selection store with a `PlayheadStore` and the
+  frame lists loaded for it: `mainAxis` (Map + Trends share the global window) and
+  `weatherAxis` (Weather's own trailing 6 h, live) — `axisFor(view)`. Parked, the
+  playhead rides the window's end; `PlayheadBar.svelte` (in the TimeDock, only while
+  the view has a frame layer on) scrubs it on a continuous track with one coverage
+  lane per frame layer. The time rules are pure and table-tested in `frameClock.ts`:
+  a frame resolves as the newest ≤ t within the layer's `maxAge` (the registry's
+  `clock`), *except live*, which shows the newest regardless with an age label;
+  stepping/playing follows the finest-cadence enabled layer and loops the window.
+  On Map the hover ghost dot also marks a scrubbed playhead on the trail.
+- **Frame layers** (radar; each raster after it is a registry entry with a `clock`) —
+  `layerSync`'s frame driver loads the window's frame index (reaching one max-age
+  past the left edge), keeps a `LOADED_FRAME_CAP` neighborhood around the playhead as
+  the layer's **deck** (`map.ts`, keyed by layer id), and shows the resolved frame; a
+  gap shows nothing. One clock per view advances the playhead a lead frame per dwell,
+  **only while no deck has a swap pending** (`deckSwapPending()`), so speed is a
+  minimum dwell however many frame layers are on. Traps:
+  - **Off in this view ≠ torn down.** A deck another view loaded is *hidden*
+    (`setDeckHidden` — sources and tiles kept), so the Weather round-trip repaints
+    instantly; `clearDeck` runs only when the layer is switched off where it was on.
+  - **Warnings draw only while the axis is live** — the snapshot is now's alerts,
+    wrong over a past window or a scrubbed playhead (clock-aware warnings are P3).
+  - The deck's swap/warm/lookahead rules and their history live in
+    `plans/weather-plan.md` (the `isSourceLoaded` and delayed-warm traps).
+  - **Short range reads** — the browser HTTP cache can replay a range read that was
+    aborted mid-download: full `Content-Length`, truncated body (~1 read in 400
+    during playback, since every swap and camera move aborts reads). It surfaced as
+    `InvalidStateError: The source image could not be decoded` and a blank tile.
+    `CheckedFetchSource` (`map.ts`) refetches a short body once with `cache:
+    'reload'`; every pmtiles archive opens through it.
 - **Right icon rail** (shell-owned — `MapChrome.svelte`, see **Map chrome** above) —
   replaces the old floating-panel stack: 🗂 **Data
   layers** (`DataLayers.svelte`, rendered from the layer registry: one row per layer

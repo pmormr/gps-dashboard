@@ -1,43 +1,18 @@
 /**
- * Weather-radar overlay controller + pure frame helpers.
+ * Weather-layer helpers: the frame-neighborhood math the frame driver uses
+ * (layerSync.svelte.ts), the warnings loader, and the frame labels.
  *
- * The animation half of the radar tier (plans/weather-plan.md): fetches the
- * recent frame window from /api/weather/radar/frames, loads each frame's
- * per-frame PMTiles as a raster source through the MapView façade, and hands the
- * Weather view an ascending frame list it scrubs/animates over (visibility
- * toggle). Imports no MapLibre — all map work goes through the façade — so this
- * stays a thin, testable seam and the chrome can import the labels without
- * pulling the map engine into the main bundle.
+ * Imports no MapLibre — all map work goes through the façade — so this stays
+ * a thin, testable seam and the chrome can import the labels without pulling
+ * the map engine into the main bundle.
  */
 
 import type { FeatureCollection } from 'geojson'
 
-import { getWeatherFrames, getWeatherGeojson } from './api'
+import { getWeatherGeojson } from './api'
 import type { MapView as MapViewType } from './map'
 
 type View = typeof MapViewType
-
-/** The radar layer id (the registry's raster entry one; the frontend seam for more). */
-export const RADAR_LAYER = 'radar'
-
-/** One playback-window preset — how far back the scrubber reaches. */
-export interface WindowPreset {
-  hours: number
-  label: string
-  title: string
-}
-
-/**
- * Playback-window presets. Every window scrubs at native capture granularity
- * (~7 min frames): the scrubber indexes the full frame list, and only a
- * sliding neighborhood around the playhead is loaded as MapLibre sources
- * (LOADED_FRAME_CAP). The archive itself keeps 14 days (weather/registry.py);
- * these chips go away when the shared playhead lands (plans/data-layers-plan.md P2).
- */
-export const WINDOW_PRESETS: readonly WindowPreset[] = [
-  { hours: 6, label: '6h', title: 'Scrub the last 6 hours of radar' },
-  { hours: 24, label: '24h', title: 'Scrub the last 24 hours of radar' },
-]
 
 /**
  * How many frames around the playhead stay loaded as raster sources/layers.
@@ -92,24 +67,6 @@ export function needsRecenter(
   if (index - range.start < margin && range.start > 0) return true
   if (range.end - 1 - index < margin && range.end < total) return true
   return false
-}
-
-/**
- * Fetch a preset's frame index, ascending (old → new) — the order the
- * scrubber and loop advance through. Fetch only: the view owns which slice of
- * the index is loaded as sources (the sliding neighborhood).
- *
- * @param preset The window preset (reach).
- * @returns The available frame instants (epoch-ms), ascending.
- */
-export async function loadRadar(preset: WindowPreset): Promise<number[]> {
-  const resp = await getWeatherFrames(RADAR_LAYER, preset.hours)
-  return [...resp.frames].sort((a, b) => a - b)
-}
-
-/** Tear down the radar deck (view-leave or layer-off). */
-export function clearRadar(view: View): void {
-  view.clearDeck(RADAR_LAYER)
 }
 
 // Bumped by every load and clear, so a fetch that resolves after the layer

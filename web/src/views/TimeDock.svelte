@@ -2,11 +2,13 @@
   import { onMount } from 'svelte'
   import { errMsg } from '../lib/errors'
 
+  import type { MapViewPath } from '../lib/layerRegistry'
   import { annotations } from '../lib/stores/annotations.svelte'
-  import { selection } from '../lib/stores/selection.svelte'
+  import { mainAxis, type TimeAxis } from '../lib/stores/axis.svelte'
   import { track } from '../lib/stores/track.svelte'
   import { mountTimeStrip, type TimeStripHandle } from '../lib/timestrip'
   import './timeline.css'
+  import PlayheadBar from './PlayheadBar.svelte'
   import TimePicker from './TimePicker.svelte'
 
   // The shared TimeDock: picker + nav cluster + TimeStrip +
@@ -16,10 +18,29 @@
   // map-specific rendering (trail, pins/range overlays, pendingPan) stays in
   // Map.svelte, reacting to the same stores. Annotation bands/ticks on the strip
   // are click-to-jump from either view.
-  let { placement = 'up' }: { placement?: 'up' | 'down' } = $props()
+  //
+  // `axis` is the window + playhead the dock controls (the global one unless a
+  // view owns its own). `gps` is the GPS half — the density strip, the shared
+  // track fetch, bookmark/save — which only makes sense on the global window;
+  // the Weather preset's dock drops it. `view` names the map view whose frame
+  // layers the playhead bar scrubs; the bar appears only while one is on.
+  let {
+    placement = 'up',
+    axis = mainAxis,
+    gps = true,
+    view,
+  }: {
+    placement?: 'up' | 'down'
+    axis?: TimeAxis
+    gps?: boolean
+    view?: MapViewPath
+  } = $props()
 
-  let canvas: HTMLCanvasElement
-  let tooltip: HTMLElement
+  const selection = $derived(axis.selection)
+  const hasFrames = $derived(view != null && axis.frameLayers(view).length > 0)
+
+  let canvas = $state<HTMLCanvasElement>()
+  let tooltip = $state<HTMLElement>()
   let strip: TimeStripHandle | undefined
   let bookmarked = $state(false)
 
@@ -53,6 +74,7 @@
   }
 
   onMount(() => {
+    if (!gps || !canvas || !tooltip) return
     strip = mountTimeStrip(canvas, tooltip, {
       onZoom: (loMs, hiMs) => selection.zoomTo(new Date(loMs), new Date(hiMs)),
       onWiden: () => selection.widen(),
@@ -73,7 +95,7 @@
   // One fetch per window change, shared by every consumer (also fires on each
   // live tick — `range` recomputes and the key changes).
   $effect(() => {
-    track.ensure(selection.range)
+    if (gps) track.ensure(selection.range)
   })
 
   // Feed the strip the loaded window + its points and the annotation overlays.
@@ -97,8 +119,8 @@
        width-reserved — so the cluster's buttons never shift when the point count,
        history, or live state changes (repeated ◀/↩ taps land on the same spot). -->
   <div class="tl-time-row">
-    <TimePicker {placement} />
-    <span class="tl-status">{track.status}</span>
+    <TimePicker {placement} sel={selection} />
+    <span class="tl-status">{gps ? track.status : ''}</span>
     <div class="tl-nav">
       <button type="button" title="Back one window (←)" onclick={() => selection.shift(-1)}>◀</button>
       <button type="button" title="Widen ×2 (−)" onclick={() => selection.widen()}>⊖</button>
@@ -118,31 +140,44 @@
       {#if selection.live}
         <span class="tl-live">LIVE</span>
       {:else}
-        <button type="button" class="tl-golive" title="Go live — last 24h" onclick={() => selection.goLive()}>
+        <button
+          type="button"
+          class="tl-golive"
+          title={`Go live — last ${selection.defaultLabel}`}
+          onclick={() => selection.goLive()}
+        >
           ⦿ LIVE
         </button>
       {/if}
     </div>
   </div>
 
-  <div class="tl-strip-wrap">
-    <div class="tl-strip-canvas-wrap">
-      <canvas class="tl-strip" bind:this={canvas}></canvas>
-      <div class="tl-strip-tooltip hidden" bind:this={tooltip}></div>
+  {#if gps}
+    <div class="tl-strip-wrap">
+      <div class="tl-strip-canvas-wrap">
+        <canvas class="tl-strip" bind:this={canvas}></canvas>
+        <div class="tl-strip-tooltip hidden" bind:this={tooltip}></div>
+      </div>
+      <div class="tl-slider-labels">
+        <span>{startLabel}</span>
+        <span class="muted">{track.empty || 'drag to zoom · double-click to go back'}</span>
+        <span>{endLabel}</span>
+      </div>
     </div>
-    <div class="tl-slider-labels">
-      <span>{startLabel}</span>
-      <span class="muted">{track.empty || 'drag to zoom · double-click to go back'}</span>
-      <span>{endLabel}</span>
-    </div>
-  </div>
+  {/if}
 
-  <div class="tl-bottom-actions">
-    {#if selection.live}
-      <button class="btn-secondary" disabled={bookmarked} onclick={bookmarkHere}>
-        {bookmarked ? '✓ Bookmarked' : '📍 Bookmark Here'}
-      </button>
-    {/if}
-    <button class="btn-secondary" onclick={saveWindow}>💾 Save window</button>
-  </div>
+  {#if hasFrames && view}
+    <PlayheadBar {axis} {view} labels={!gps} />
+  {/if}
+
+  {#if gps}
+    <div class="tl-bottom-actions">
+      {#if selection.live}
+        <button class="btn-secondary" disabled={bookmarked} onclick={bookmarkHere}>
+          {bookmarked ? '✓ Bookmarked' : '📍 Bookmark Here'}
+        </button>
+      {/if}
+      <button class="btn-secondary" onclick={saveWindow}>💾 Save window</button>
+    </div>
+  {/if}
 </div>

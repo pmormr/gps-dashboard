@@ -4,10 +4,12 @@
   import { hookLabels } from '../lib/labels'
   import type { MapViewPath } from '../lib/layerRegistry'
   import { mountLayerSync } from '../lib/layerSync.svelte'
+  import { axisFor } from '../lib/stores/axis.svelte'
   import type { MapView as MapViewType } from '../lib/map'
   import { RAIL_PANELS, type MapChromeDef, type RailPanel } from '../lib/routes'
   import { layers } from '../lib/stores/layers.svelte'
   import './map.css'
+  import './weather.css'
   import DataLayers from './DataLayers.svelte'
   import DriveHud from './DriveHud.svelte'
   import InspectPanel from './InspectPanel.svelte'
@@ -94,7 +96,7 @@
 
   {#if chrome.timeDock}
     <div class="tl-overlay" bind:offsetHeight={dockH}>
-      <TimeDock />
+      <TimeDock axis={axisFor(path)} gps={chrome.timeDock === 'gps'} view={path} />
     </div>
   {/if}
 </div>

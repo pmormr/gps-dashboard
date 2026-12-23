@@ -88,10 +88,7 @@ export const DRONE_LEGEND: readonly LegendItem[] = [
   { label: 'Neo', color: '#ec4899' },
 ]
 
-/**
- * The registry. Radar is Weather-only until the time-window playhead exists:
- * its frames are driven by the Weather view's own scrubber.
- */
+/** The registry. */
 export const LAYERS: readonly LayerDef[] = [
   {
     id: 'track',
@@ -158,10 +155,10 @@ export const LAYERS: readonly LayerDef[] = [
     id: 'radar',
     label: 'Radar',
     icon: '🌧',
-    hint: 'Base reflectivity · scrubbed by the Weather clock',
+    hint: 'Base reflectivity · the frame at the playhead',
     group: 'weather',
     time: 'frame',
-    views: ['/weather'],
+    views: ['/map', '/weather'],
     defaultOn: ['/weather'],
     // ~7 min upstream cycles; an echo is stale within a couple of them, so
     // radar vanishes in capture gaps instead of holding a wrong picture.
@@ -171,7 +168,7 @@ export const LAYERS: readonly LayerDef[] = [
     id: 'warnings',
     label: 'Watches & warnings',
     icon: '⚠',
-    hint: 'NWS storm-based polygons · latest snapshot',
+    hint: 'NWS storm-based polygons · current alerts, shown while live',
     group: 'weather',
     time: 'static',
     views: ['/map', '/weather'],

@@ -298,12 +298,16 @@ Weather's warnings toggle and radar opacity are view-local state.
 
 ## P2 breakdown (approved 2026-12-23)
 
-Built so far: **P2.1–P2.3** (2026-12-23). The deck is keyed by layer id in
-`map.ts` (`setDeckFrames(layer, …)`, `showDeckFrame`, `deckSwapPending()` =
-any deck pending — the L3 gate); Weather still drives the radar deck from its
-own scrubber. Re-verified through the dev server against the Pi's tiles: 301
-swaps over six loops at 4×, zero skips, zero out-of-order, 150 ms cadence.
-The frame clock and playhead store exist but nothing reads them until P2.4.
+**Built 2026-12-23** — current state and traps are in frontend.md (*Time
+axes + playhead*, *Frame layers*). Departures from the list below: the
+playhead bar is its own scrub track under the strip rather than a marker on
+the strip (the strip's drag is already zoom); the Weather dock has no density
+strip, so its window is changed by the picker and nav buttons only; "failed"
+means the frame-index fetch failed — a single tile that fails to load is not
+surfaced; and the on-map gap note is the playhead bar's per-layer chip ("none
+captured 2:10–5:30 PM"), not a separate overlay. Playback re-verified through
+the new clock: 256 swaps over five loops at 4×, zero skips, 150 ms median.
+Open: Safari/phone check.
 
 - **P2.1 — Frame clock, pure** (`lib/frameClock.ts` + tests): `resolve(frames,
   t, maxAge)` (T1), the lead layer = finest cadence among enabled frame layers
@@ -342,10 +346,10 @@ The frame clock and playhead store exist but nothing reads them until P2.4.
 
 ## Flagged (added during execution, not yet discussed)
 
-- Intermittent `InvalidStateError: The source image could not be decoded`
-  in the console during radar playback (two per run when it happens) — seen
-  on the deployed build before the deck re-key and again on the re-keyed dev
-  build, absent on other runs; no visible effect noticed. Not diagnosed.
+- ~~Intermittent `InvalidStateError: The source image could not be
+  decoded` during radar playback~~ — diagnosed and fixed 2026-12-23: the
+  browser cache replaying aborted range reads with truncated bodies
+  (frontend.md *Frame layers*, short range reads).
 
 - `pyproject.toml` omits `weather` from the hatch `packages` list, ruff's
   `known-first-party`, and mypy's `files` (it is only in the strict override).

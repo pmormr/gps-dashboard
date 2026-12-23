@@ -67,6 +67,41 @@ export function newestFrame(frames: readonly number[]): number | null {
 }
 
 /**
+ * The frame a layer draws for the clock's state: {@link newestFrame} while
+ * live, {@link resolveFrame} otherwise.
+ *
+ * @param frames Frame instants, ascending.
+ * @param t The playhead instant.
+ * @param maxAgeMs How long a frame stays true.
+ * @param live Whether the window follows now with the playhead parked at its end.
+ * @returns The frame instant to show, or null for nothing.
+ */
+export function frameAt(
+  frames: readonly number[],
+  t: number,
+  maxAgeMs: number,
+  live: boolean,
+): number | null {
+  return live ? newestFrame(frames) : resolveFrame(frames, t, maxAgeMs)
+}
+
+/**
+ * Index of the frame nearest an instant — where a layer's loaded
+ * neighborhood centers, including inside a gap where nothing resolves.
+ *
+ * @param frames Frame instants, ascending (non-empty).
+ * @param t The playhead instant.
+ * @returns The nearest frame's index (0 for an empty list).
+ */
+export function nearestIndex(frames: readonly number[], t: number): number {
+  const before = floorIndex(frames, t)
+  if (before < 0) return 0
+  const after = before + 1
+  if (after >= frames.length) return before
+  return t - frames[before] <= frames[after] - t ? before : after
+}
+
+/**
  * The layer the clock steps by: the finest cadence among layers that have a
  * frame inside the window. Ties keep the first listed.
  *
@@ -118,6 +153,44 @@ export function firstInWindow(frames: readonly number[], window: Span): number |
   const i = floorIndex(frames, window.from - 1) + 1
   const first = frames[i]
   return first != null && first <= window.to ? first : null
+}
+
+/**
+ * The instant a playback tick moves to: one lead-layer frame forward, wrapping
+ * to the window's first frame at the end — the loop.
+ *
+ * @param layers The enabled clocked layers.
+ * @param t The playhead instant.
+ * @param window The selection window.
+ * @returns The next instant, or null when no layer has a frame to play.
+ */
+export function nextPlayInstant(
+  layers: readonly ClockLayer[],
+  t: number,
+  window: Span,
+): number | null {
+  const lead = leadLayer(layers, window)
+  if (!lead) return null
+  return stepInstant(lead.frames, t, 1, window) ?? firstInWindow(lead.frames, window)
+}
+
+/**
+ * The coverage hole an instant sits in, if any.
+ *
+ * @param frames Frame instants, ascending.
+ * @param window The selection window.
+ * @param maxAgeMs How long a frame stays true.
+ * @param t The playhead instant.
+ * @returns The gap containing `t`, or null when a frame covers it.
+ */
+export function gapAt(
+  frames: readonly number[],
+  window: Span,
+  maxAgeMs: number,
+  t: number,
+): Span | null {
+  if (resolveFrame(frames, t, maxAgeMs) != null) return null
+  return coverageGaps(frames, window, maxAgeMs).find((g) => t >= g.from && t <= g.to) ?? null
 }
 
 /**

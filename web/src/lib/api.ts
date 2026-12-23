@@ -484,10 +484,16 @@ export interface WeatherFrames {
   frames: number[]
 }
 
-/** Fetch the available radar frame instants, optionally trimmed to a trailing window (hours). */
-export function getWeatherFrames(layer: string, windowHours?: number): Promise<WeatherFrames> {
-  const query = qs({ window: windowHours })
-  return getJSON<WeatherFrames>(`/api/weather/${layer}/frames${query ? `?${query}` : ''}`)
+/**
+ * Fetch a weather layer's available frame instants inside a span.
+ *
+ * @param layer The raster layer id.
+ * @param fromMs Span start (epoch-ms, inclusive).
+ * @param toMs Span end (epoch-ms, inclusive).
+ */
+export function getWeatherFrames(layer: string, fromMs: number, toMs: number): Promise<WeatherFrames> {
+  const query = qs({ start: new Date(fromMs).toISOString(), end: new Date(toMs).toISOString() })
+  return getJSON<WeatherFrames>(`/api/weather/${layer}/frames?${query}`)
 }
 
 /** A vector weather layer's stored GeoJSON snapshot (mirrors /api/weather/<layer>/geojson). */

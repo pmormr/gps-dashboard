@@ -38,6 +38,9 @@ export type { BaseLayer }
 
 const boot = loadStylePrefs()
 
+/** Opacity a frame layer draws at until its slider is moved. */
+const DEFAULT_LAYER_OPACITY = 0.8
+
 class LayersStore {
   base = $state<BaseLayer>(boot.base)
   theme = $state<BasemapTheme>(boot.theme)
@@ -62,9 +65,9 @@ class LayersStore {
   // errors) and shown under the panel row. Engine-wide: one engine, one paint.
   status = $state<Partial<Record<LayerId, string>>>({})
 
-  // Radar opacity — a layer control, so it lives with the toggles rather than
-  // in the Weather view.
-  radarOpacity = $state(0.8)
+  // Frame-layer opacity (radar and the rasters after it) — a layer control,
+  // engine-wide like the paint it sets. Absent = the default.
+  private opacity = $state<Partial<Record<LayerId, number>>>({})
 
   // `placeGroups` is THE POI category selection (one control by design): the
   // same category-group chips filter the places-layer pins *and* the
@@ -105,6 +108,16 @@ class LayersStore {
   /** A snapshot of the label settings for applyLabels/reapply. */
   get labelSettings(): LabelSettings {
     return { offset: this.labelOffset, minorRoads: this.minorRoads, theme: this.theme }
+  }
+
+  /** A frame layer's opacity (0..1). */
+  opacityOf(id: LayerId): number {
+    return this.opacity[id] ?? DEFAULT_LAYER_OPACITY
+  }
+
+  /** Set a frame layer's opacity (0..1). */
+  setOpacity(id: LayerId, value: number): void {
+    this.opacity[id] = value
   }
 
   /** Whether a layer is on for the view (Drive reads Map's set). */

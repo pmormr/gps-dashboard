@@ -68,8 +68,18 @@ export class SelectionStore {
   // Zoom history — picker snapshots pushed by `zoomTo`, popped by `back`.
   private zoomStack = $state<PickerState[]>([])
 
-  constructor() {
+  /**
+   * @param defaultWindowMs The live window this axis opens on and `goLive`
+   *   returns to (Map/Trends: 24 h; the Weather preset: 6 h).
+   */
+  constructor(private readonly defaultWindowMs = DEFAULT_WINDOW_MS) {
+    this.windowMs = defaultWindowMs
     this.updatePolling()
+  }
+
+  /** The default live window's label, for the Go-Live control. */
+  get defaultLabel(): string {
+    return fmtDuration(this.defaultWindowMs)
   }
 
   /** The derived fetch window. Reactive: depends on the picker fields (+ the live tick). */
@@ -152,12 +162,12 @@ export class SelectionStore {
     this.setPicker({ mode: 'range', from, to, live: false })
   }
 
-  /** One-tap reset to the default view: Live · Last 24h, zoom history cleared. */
+  /** One-tap reset to the default view: Live · the default window, zoom history cleared. */
   goLive(): void {
     this.zoomStack = []
     this.setPicker({
       mode: 'last',
-      windowMs: DEFAULT_WINDOW_MS,
+      windowMs: this.defaultWindowMs,
       anchor: null,
       from: null,
       to: null,

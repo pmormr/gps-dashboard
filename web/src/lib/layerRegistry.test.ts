@@ -55,10 +55,11 @@ describe('per-view sets', () => {
     expect([...defaultEnabled('/weather')].sort()).toEqual(['radar', 'warnings'])
   })
 
-  it('offers warnings on Map but keeps radar Weather-only', () => {
+  it('offers the weather layers on Map, off until asked for', () => {
     const map = layersFor('/map').map((l) => l.id)
     expect(map).toContain('warnings')
-    expect(map).not.toContain('radar')
+    expect(map).toContain('radar')
+    expect(defaultEnabled('/map').has('radar')).toBe(false)
     expect(layersFor('/weather').map((l) => l.id)).toEqual(['radar', 'warnings'])
   })
 
@@ -88,6 +89,6 @@ describe('withLayer', () => {
   })
 
   it('ignores a layer the view does not offer', () => {
-    expect(withLayer(new Set(), '/map', 'radar', true).has('radar')).toBe(false)
+    expect(withLayer(new Set(), '/weather', 'phone', true).has('phone')).toBe(false)
   })
 })
