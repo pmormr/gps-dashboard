@@ -241,6 +241,52 @@ repo.
   log), fix frontend.md's Drive-rail line (`MAP_CHROME` gives Drive
   `['drive','style']`), update CLAUDE.md's weather/frontend paragraphs.
 
+## P1 breakdown (approved 2026-12-23)
+
+Seams found reading the code: Map's overlay effects live in `Map.svelte` and
+only clear on toggle-off, never on unmount — so the history track and any
+enabled phone/drone/places overlay stay painted on the shared engine under
+Weather and Drive. The toggles are bespoke booleans on the `layers` store;
+Weather's warnings toggle and radar opacity are view-local state.
+
+- **P1.1 — Registry** (`web/src/lib/layerRegistry.ts`, pure, no MapLibre):
+  one `LayerDef` per layer — id, label, icon, hint, group, time model
+  (`range` / `frame` / `viewport` / `static`), the views that offer it, and
+  per-view default. Entries: track, stops, phone, phone-live, drone, places,
+  radar, warnings. Fields P2/P3 need (cadence, `maxAge`, legend ramp) are
+  added when first read, not now.
+- **P1.2 — Per-view enabled sets** on the `layers` store, replacing the
+  bespoke booleans + status strings: `enabled[view]` and `status[layer]`.
+  Stays session-scoped like today's toggles; the style slice is untouched.
+- **P1.3 — One sync driver per layer, run by the shell** (`MapChrome`, which
+  already remounts per map route): each driver wraps today's helper
+  (`syncPhone`, `syncPhoneLive`, `setDroneEnabled`, `syncPlaces`,
+  `loadWarnings`, `showTrack`) as sync-when-on / clear-when-off, so entering
+  a view paints exactly its set. Removes the overlay effects from
+  `Map.svelte`. This is what makes L1 true and closes the leak above.
+- **P1.4 — Track and stops as rows.** Track off = `clearTrack`; stops gets a
+  small façade setter (visibility on `stop-circle`). Both default on for Map.
+- **P1.5 — Unified panel.** `DataLayers.svelte` renders from the registry
+  (grouped rows: toggle, hint, status, optional controls — places keeps its
+  category chips + density, radar gets its opacity slider, warnings its
+  count). Weather's rail gains the Data layers button; Drive's does not
+  (L11). Warnings become available on Map now (keep-latest needs no clock);
+  radar stays Weather-only until P2's playhead exists. Weather's scrubber,
+  play, speed and window chips stay in the view until P2.
+- **P1.6 — Legends from the registry**: the drone/phone legend chips move
+  out of `Map.svelte` to shell chrome, shown wherever the layer is on.
+- **P1.7 — Camera memory** (P0 d): `mapHost` saves the camera per route on
+  hide and restores it on show; Map's trail refit is consumed once per window
+  fetch instead of firing on every remount; Weather's first visit opens on a
+  CONUS fit; Drive is exempt (its follow loop owns the camera) and loses its
+  flat-north-up handback hack.
+- **P1 calls (user, 2026-12-23):** warnings on Map now / radar on Map waits
+  for P2; Weather's first visit = CONUS fit; enabled sets stay
+  session-scoped; playback chrome stays in the Weather view until P2.
+- **P1.8 — Tests, docs, build.** Vitest over the registry, the store and the
+  camera-memory logic; `frontend.md` updated in place; `static/dist/` rebuilt
+  and committed with the code.
+
 ## Flagged (added during execution, not yet discussed)
 
 - `pyproject.toml` omits `weather` from the hatch `packages` list, ruff's
