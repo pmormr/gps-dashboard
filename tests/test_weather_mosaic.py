@@ -92,3 +92,48 @@ def test_pyramid_yields_only_nonempty_tiles():
     assert tiles  # the central block guarantees some coverage at every zoom
     for _z, _x, _y, tile in tiles:
         assert tile.getchannel('A').getbbox() is not None
+
+
+def test_blocks_split_on_both_axes_under_a_width_cap():
+    grid = mosaic.master_grid(RADAR)
+    specs = mosaic.strip_specs(grid, 4100, 4096)
+    assert len(specs) == 2 * 3  # 5888 high -> 2 rows; 11008 wide -> 3 columns
+    assert all(w <= 4096 and h <= 4100 for (w, h) in (spec.size for spec in specs))
+    covered = Image.new('L', (grid.width, grid.height), 0)
+    for spec in specs:
+        block = Image.new('L', spec.size, 1)
+        assert (
+            covered.crop(
+                (
+                    spec.paste_x,
+                    spec.paste_y,
+                    spec.paste_x + spec.size[0],
+                    spec.paste_y + spec.size[1],
+                )
+            ).getbbox()
+            is None
+        )  # no overlap
+        covered.paste(block, (spec.paste_x, spec.paste_y))
+    assert covered.getextrema() == (1, 1)  # no gap
+    xmin, ymin, xmax, ymax = grid.merc_bounds
+    assert min(spec.bbox[0] for spec in specs) == xmin
+    assert max(spec.bbox[2] for spec in specs) == xmax
+    row = sorted((spec for spec in specs if spec.paste_y == 0), key=lambda spec: spec.paste_x)
+    for left, right in zip(row, row[1:], strict=False):
+        assert left.bbox[2] == right.bbox[0]  # neighbors share their edge exactly
+
+
+def test_assemble_master_places_blocks_by_column_and_row():
+    grid = mosaic.master_grid(RADAR)
+    specs = mosaic.strip_specs(grid, 4100, 4096)
+    blocks = [Image.new('RGBA', spec.size, (n + 1, 0, 0, 255)) for n, spec in enumerate(specs)]
+    master = mosaic.assemble_master(grid, specs, blocks)
+    for n, spec in enumerate(specs):
+        assert master.getpixel((spec.paste_x + 5, spec.paste_y + 5)) == (n + 1, 0, 0, 255)
+
+
+def test_one_column_keeps_the_master_bounds_exactly():
+    grid = mosaic.master_grid(RADAR)
+    for spec in mosaic.strip_specs(grid, 4100):
+        assert spec.paste_x == 0
+        assert (spec.bbox[0], spec.bbox[2]) == (grid.merc_bounds[0], grid.merc_bounds[2])

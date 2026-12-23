@@ -107,7 +107,7 @@ def fetch_layer(
             except (SourceError, OSError) as exc:
                 print(f'[{layer.id}] frame {frame_ms} FAILED: {exc}')
                 continue
-            if n == 0:
+            if n == 0 and not layer.keep_empty:
                 print(f'[{layer.id}] frame {frame_ms} empty — skipped')
                 continue
             captured += 1

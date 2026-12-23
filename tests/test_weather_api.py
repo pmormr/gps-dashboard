@@ -13,7 +13,7 @@ import pytest
 from PIL import Image
 
 from weather import alerts, archive
-from weather.registry import RADAR, WARNINGS
+from weather.registry import RADAR, RASTER_LAYERS, WARNINGS
 
 
 @pytest.fixture
@@ -46,7 +46,7 @@ def test_layers_lists_the_registry(wclient):
     _stage_frame(3000)
     body = wclient.get('/api/weather/layers').get_json()
     by_id = {entry['id']: entry for entry in body['layers']}
-    assert list(by_id) == ['radar', 'warnings']
+    assert list(by_id) == [*RASTER_LAYERS, 'warnings']
     radar = by_id['radar']
     assert radar['kind'] == 'raster'
     assert radar['cadence_ms'] == archive.duration_ms(RADAR.cadence)
@@ -61,8 +61,18 @@ def test_layers_lists_the_registry(wclient):
     assert by_id['warnings']['history_ms'] == 30 * 86_400_000
 
 
+def test_layers_serves_a_server_colored_legend(wclient):
+    layers = wclient.get('/api/weather/layers').get_json()['layers']
+    rain = next(entry for entry in layers if entry['id'] == 'rain_24h')
+    assert rain['encoding'] == 'color'
+    assert len(rain['legend']) == 24
+    assert rain['legend'][0] == {'label': '0.01″', 'color': '#00ecec'}
+    assert rain['legend'][-1] == {'label': '24″', 'color': '#ffffc0'}
+
+
 def test_layers_empty_archive_has_null_span(wclient):
-    radar = wclient.get('/api/weather/layers').get_json()['layers'][0]
+    layers = wclient.get('/api/weather/layers').get_json()['layers']
+    radar = next(entry for entry in layers if entry['id'] == 'radar')
     assert radar['frames'] == {'count': 0, 'oldest': None, 'newest': None}
 
 
@@ -74,7 +84,8 @@ def test_layers_describes_a_value_scale(wclient, monkeypatch):
 
     scale = ValueScale(unit='°F', offset=61, stops=((-60.0, (145, 60, 160)), (194.0, (60, 0, 40))))
     monkeypatch.setitem(registry.RASTER_LAYERS, 'radar', replace(RADAR, scale=scale))
-    radar = wclient.get('/api/weather/layers').get_json()['layers'][0]
+    layers = wclient.get('/api/weather/layers').get_json()['layers']
+    radar = next(entry for entry in layers if entry['id'] == 'radar')
     assert radar['encoding'] == 'value'
     assert radar['scale'] == {
         'unit': '°F',

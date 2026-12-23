@@ -19,7 +19,8 @@ from PIL import Image
 from pmtiles.tile import Compression, TileType, zxy_to_tileid
 from pmtiles.writer import Writer
 
-from weather import registry
+from weather import geo, registry
+from weather.mosaic import TILE_PX
 from weather.registry import RasterLayer
 
 
@@ -62,16 +63,23 @@ def pack_frame(
         tiles: ``(z, x, y, image)`` tuples — the sparse pyramid.
 
     Returns:
-        The number of tiles written. Zero means the frame carried no data
-        (nothing over the whole bbox); no archive is written in that case, so
-        the frame is re-attempted on a later run.
+        The number of data tiles. Zero means the frame carried no data
+        (nothing over the whole bbox): by default no archive is written, so
+        the frame is re-attempted on a later run; a ``keep_empty`` layer
+        instead gets an archive holding one transparent tile — the frame
+        exists and says "nothing there".
     """
     encoded = sorted(
         ((zxy_to_tileid(z, x, y), _encode_png(img)) for z, x, y, img in tiles),
         key=lambda t: t[0],
     )
+    count = len(encoded)
     if not encoded:
-        return 0
+        if not layer.keep_empty:
+            return 0
+        x0, y0, _x1, _y1 = geo.tile_range(layer.min_zoom, layer.lon_bounds, layer.lat_bounds)
+        blank = Image.new('RGBA', (TILE_PX, TILE_PX), (0, 0, 0, 0))
+        encoded = [(zxy_to_tileid(layer.min_zoom, x0, y0), _encode_png(blank))]
 
     dest = registry.frame_path(layer.id, frame_ms)
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -97,7 +105,7 @@ def pack_frame(
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
-    return len(encoded)
+    return count
 
 
 def existing_frames(layer_id: str) -> set[int]:

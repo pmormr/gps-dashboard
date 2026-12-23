@@ -18,8 +18,8 @@ import httpx
 from PIL import Image
 
 from weather import mosaic
-from weather.registry import ImageServerTime, RasterLayer
-from weather.source import ImageServerClient, SourceError
+from weather.registry import ArcGisLatest, ImageServerTime, RasterLayer
+from weather.source import ArcGisLatestClient, ImageServerClient, SourceError
 
 #: One pyramid tile: ``(z, x, y, image)``.
 Tile = tuple[int, int, int, Image.Image]
@@ -98,6 +98,61 @@ class ImageServerTimeDriver:
         self._client.close()
 
 
+class ArcGisLatestDriver:
+    """Driver for :class:`~weather.registry.ArcGisLatest` (rain totals, snow depth).
+
+    The service offers only its newest product, so there is usually exactly
+    one frame to list. The export takes no time: the catalog is read again
+    after it, and the frame is refused if the product was replaced while the
+    blocks were being fetched (the image would be the newer product under the
+    older key, or a mix of both).
+    """
+
+    def __init__(self, layer: RasterLayer, source: ArcGisLatest) -> None:
+        """Bind the driver to a layer and derive its master grid.
+
+        Args:
+            layer: The layer being captured (bbox + zoom range).
+            source: The layer's source spec.
+        """
+        self._layer = layer
+        self._source = source
+        self._grid = mosaic.master_grid(layer)
+        self._specs = mosaic.strip_specs(self._grid, source.export_max_h, source.export_max_w)
+        self._client = ArcGisLatestClient(source.service_url)
+
+    def reachable(self) -> bool:
+        """Whether the service answers its metadata endpoint."""
+        return self._client.reachable()
+
+    def list_frames(self) -> list[int]:
+        """The instant(s) the service's current product is valid for."""
+        source = self._source
+        try:
+            return self._client.list_times(source.catalog, source.where, source.time_field)
+        except httpx.HTTPError as exc:
+            raise SourceError(f'catalog query failed: {exc}') from exc
+
+    def render(self, frame_ms: int) -> Iterable[Tile]:
+        """Export the current product's blocks, then confirm it is still ``frame_ms``."""
+        source = self._source
+        try:
+            blocks = [
+                self._client.export(source.export, spec.bbox, spec.size, source.export_params)
+                for spec in self._specs
+            ]
+        except httpx.HTTPError as exc:
+            raise SourceError(f'export failed: {exc}') from exc
+        if frame_ms not in self.list_frames():
+            raise SourceError('upstream replaced the product during capture')
+        master = mosaic.assemble_master(self._grid, self._specs, blocks)
+        return mosaic.pyramid_tiles(master, self._grid, self._layer)
+
+    def close(self) -> None:
+        """Close the service connection pool."""
+        self._client.close()
+
+
 def open_driver(layer: RasterLayer) -> FrameDriver:
     """Build the driver for a layer's source spec.
 
@@ -113,4 +168,6 @@ def open_driver(layer: RasterLayer) -> FrameDriver:
     source = layer.source
     if isinstance(source, ImageServerTime):
         return ImageServerTimeDriver(layer, source)
+    if isinstance(source, ArcGisLatest):
+        return ArcGisLatestDriver(layer, source)
     raise TypeError(f'no driver for source spec {type(source).__name__}')

@@ -14,7 +14,7 @@ from PIL import Image
 from pmtiles.reader import MmapSource, Reader
 from pmtiles.tile import Compression, TileType
 
-from weather import archive, registry
+from weather import archive, geo, registry
 from weather.registry import RADAR
 
 
@@ -123,3 +123,14 @@ def test_value_index_tile_keeps_its_indices(archive_root):
     assert out.getpixel((10, 10)) == 93
     assert out.getpixel((200, 10)) == 0
     assert out.info['transparency'] == 0
+
+
+def test_keep_empty_layer_archives_an_empty_frame(archive_root):
+    """ "Nothing there" is a frame: it exists, and holds one transparent tile."""
+    layer = replace(RADAR, id='rain', keep_empty=True)
+    assert archive.pack_frame(layer, 9, []) == 0
+    assert archive.existing_frames('rain') == {9}
+    x0, y0, _x1, _y1 = geo.tile_range(layer.min_zoom, layer.lon_bounds, layer.lat_bounds)
+    with open(registry.frame_path('rain', 9), 'rb') as f:
+        tile = Image.open(io.BytesIO(Reader(MmapSource(f)).get(layer.min_zoom, x0, y0)))
+    assert tile.convert('RGBA').getextrema()[3] == (0, 0)

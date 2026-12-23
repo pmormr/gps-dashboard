@@ -52,9 +52,43 @@ class ImageServerTime:
     export_max_h: int
 
 
+@dataclass(frozen=True)
+class ArcGisLatest:
+    """Source spec: an ArcGIS image service that publishes only its newest product.
+
+    A catalog row names the instant the current product is valid for — that
+    is the frame key — and the export endpoint takes no time. Covers both an
+    ImageServer filtered to one catalog subset (rain totals) and a MapServer
+    whose footprint layer carries the valid time (snow depth). Nothing older
+    is ever offered, so a missed product is a permanent gap.
+
+    Attributes:
+        service_url: ImageServer / MapServer base URL.
+        catalog: Catalog query path under it (``query``, or a MapServer
+            footprint layer's ``2/query``).
+        where: The catalog filter isolating this layer's row.
+        time_field: The catalog date field carrying the frame instant.
+        export: Export path under the service (``exportImage`` / ``export``).
+        export_params: The export's own params (a mosaic + rendering rule, or
+            a layer list), as ``(name, value)`` pairs.
+        export_max_h: The service's per-export height cap.
+        export_max_w: The service's per-export width cap; None = wide enough
+            for the whole master.
+    """
+
+    service_url: str
+    catalog: str
+    where: str
+    time_field: str
+    export: str
+    export_params: tuple[tuple[str, str], ...]
+    export_max_h: int
+    export_max_w: int | None = None
+
+
 #: Every source kind a raster layer can name. Grows by one spec (and one
 #: driver) per new upstream kind.
-SourceSpec = ImageServerTime
+SourceSpec = ImageServerTime | ArcGisLatest
 
 
 @dataclass(frozen=True)
@@ -139,6 +173,10 @@ class RasterLayer:
             None = server-colored tiles, quantized to PNG8.
         legend: Legend swatches of a server-colored layer (a value-index
             layer's legend is its ``scale``).
+        keep_empty: Archive a captured frame that carries no data as an empty
+            frame, so "nothing there" (no rain, no snow) is told apart from
+            "not captured" and is not re-fetched every run. Off for radar,
+            where an all-empty CONUS frame means a bad upstream product.
     """
 
     id: str
@@ -156,6 +194,7 @@ class RasterLayer:
     frames_per_run: int | None = None
     scale: ValueScale | None = None
     legend: tuple[LegendStop, ...] = ()
+    keep_empty: bool = False
 
 
 @dataclass(frozen=True)
@@ -205,8 +244,139 @@ RADAR = RasterLayer(
     attribution='NOAA/NWS MRMS base reflectivity',
 )
 
-#: Registry of raster layers, keyed by id. Grows per plans/data-layers-plan.md.
-RASTER_LAYERS: dict[str, RasterLayer] = {RADAR.id: RADAR}
+#: NWS MRMS multi-sensor precipitation estimate (QPE) ImageServer: one raster
+#: per region × accumulation period, replaced hourly — the latest only.
+QPE_SERVICE_URL = (
+    'https://mapservices.weather.noaa.gov/raster/rest/services/obs/mrms_qpe/ImageServer'
+)
+
+#: The service's 24 precipitation class colors, lightest to heaviest. Every
+#: accumulation period draws with these; only the class bounds differ.
+_RAIN_COLORS = (
+    '#00ecec', '#00c8f0', '#00a0ff', '#003cff', '#00ff00', '#00dc00', '#00be00', '#008d00',
+    '#ffff00', '#f0d200', '#e7b400', '#c87800', '#ffa0a0', '#ff3c3c', '#e60000', '#b40000',
+    '#fa00ff', '#d900d9', '#a400a4', '#780078', '#ffffff', '#c0c0ff', '#c0ffff', '#ffffc0',
+)  # fmt: skip
+
+#: Lower bound (inches) of each class, per accumulation period in hours — the
+#: service's ``rft_<n>hr`` renderers, read from its ``/legend``.
+_RAIN_BOUNDS: dict[int, tuple[float, ...]] = {
+    1: (0.01, 0.05, 0.10, 0.15, 0.20, 0.40, 0.60, 0.80, 1.00, 1.25, 1.50, 1.75,
+        2.00, 2.50, 3.00, 3.50, 4.00, 4.50, 5.00, 5.50, 6.00, 6.50, 7.00, 8.00),
+    24: (0.01, 0.05, 0.10, 0.25, 0.50, 0.75, 1.00, 1.50, 2.00, 2.50, 3.00, 4.00,
+         5.00, 6.00, 7.00, 8.00, 9.00, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0),
+    72: (0.01, 0.10, 0.25, 0.50, 1.00, 1.50, 2.00, 3.00, 4.00, 5.00, 6.00, 7.00,
+         8.00, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 32.0, 36.0, 40.0),
+}  # fmt: skip
+
+
+def _rain_totals(hours: int, publish_lag: timedelta) -> RasterLayer:
+    """The rain-totals layer for one accumulation period.
+
+    Each period is its own archive: a frame is "the total over the ``hours``
+    ending at the frame instant". The period is a layer *option* on the
+    frontend (one row, a picker), not a clock.
+
+    Args:
+        hours: The accumulation period (a key of ``_RAIN_BOUNDS``).
+        publish_lag: How long after the hour this period's raster lands.
+    """
+    return RasterLayer(
+        id=f'rain_{hours}h',
+        label=f'Rain totals ({hours} h)',
+        source=ArcGisLatest(
+            service_url=QPE_SERVICE_URL,
+            catalog='query',
+            where=f"idp_subset='conus_QPE_{hours:02d}H'",
+            time_field='idp_validendtime',
+            export='exportImage',
+            export_params=(
+                (
+                    'mosaicRule',
+                    '{"mosaicMethod":"esriMosaicAttribute",'
+                    f'"where":"idp_subset=\'conus_QPE_{hours:02d}H\'"}}',
+                ),
+                ('renderingRule', f'{{"rasterFunction":"rft_{hours}hr"}}'),
+            ),
+            export_max_h=4100,
+        ),
+        lon_bounds=RADAR.lon_bounds,
+        lat_bounds=RADAR.lat_bounds,
+        min_zoom=2,
+        max_zoom=8,
+        cadence=timedelta(hours=1),
+        # A total "ending at t" answers for the hour after it, plus the lag
+        # before its successor lands.
+        max_age=timedelta(minutes=100),
+        retention=RETENTION,
+        attribution='NOAA/NWS MRMS QPE',
+        publish_lag=publish_lag,
+        legend=tuple(
+            LegendStop(label=f'{bound:g}″', color=color)
+            for bound, color in zip(_RAIN_BOUNDS[hours], _RAIN_COLORS, strict=True)
+        ),
+        keep_empty=True,
+    )
+
+
+#: The three accumulation periods kept. Longer periods land later after the
+#: hour (measured: ~7 / ~20 / ~27 min).
+RAIN_1H = _rain_totals(1, timedelta(minutes=8))
+RAIN_24H = _rain_totals(24, timedelta(minutes=20))
+RAIN_72H = _rain_totals(72, timedelta(minutes=28))
+
+#: NOHRSC national snow analysis: modeled snow depth on the ground, one
+#: product a day (valid 12Z, published ~18Z), ~1 km — the latest only.
+SNOW = RasterLayer(
+    id='snow',
+    label='Snow depth',
+    source=ArcGisLatest(
+        service_url=(
+            'https://mapservices.weather.noaa.gov/raster/rest/services/'
+            'snow/NOHRSC_Snow_Analysis/MapServer'
+        ),
+        catalog='2/query',
+        where='1=1',
+        time_field='idp_validtime',
+        export='export',
+        export_params=(('layers', 'show:3'),),
+        export_max_h=4096,
+        export_max_w=4096,
+    ),
+    lon_bounds=RADAR.lon_bounds,
+    lat_bounds=RADAR.lat_bounds,
+    min_zoom=2,
+    max_zoom=7,
+    cadence=timedelta(days=1),
+    # Snow on the ground holds: yesterday's analysis still answers for today.
+    max_age=timedelta(hours=48),
+    retention=RETENTION,
+    attribution='NOAA/NWS NOHRSC snow analysis',
+    publish_lag=timedelta(hours=6),
+    legend=tuple(
+        LegendStop(label=f'{bound:g}″', color=color)
+        for bound, color in (
+            (0.39, '#abc1bf'),
+            (2.0, '#66c1c4'),
+            (3.9, '#63a9cb'),
+            (9.8, '#5079c8'),
+            (20, '#3c3fc2'),
+            (39, '#5720c3'),
+            (59, '#7d01bb'),
+            (98, '#b404b1'),
+            (197, '#a91377'),
+            (295, '#992b50'),
+            (394, '#8b4545'),
+        )  # fmt: skip
+    ),
+    keep_empty=True,
+)
+
+#: Registry of raster layers, keyed by id, in bottom-to-top draw order. Grows
+#: per plans/data-layers-plan.md.
+RASTER_LAYERS: dict[str, RasterLayer] = {
+    layer.id: layer for layer in (SNOW, RAIN_1H, RAIN_24H, RAIN_72H, RADAR)
+}
 
 #: Watches/warnings/advisories — the vector pipeline. The nationwide
 #: active-alerts feed; storm-based alerts carry polygons (zone-only alerts have

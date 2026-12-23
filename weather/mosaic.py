@@ -5,9 +5,11 @@ the geometry is table-testable with synthetic images. The design (P0-verified):
 
 * The master canvas is snapped to the layer's native-zoom tile lattice, so
   slicing it into ``{z}/{x}/{y}`` tiles is exact — no fractional resampling drift.
-* The master exceeds the service's per-export height cap, so it is fetched as
-  ``ceil(height / export_max_h)`` abutting vertical strips (no overlap margin —
-  the strips share the boundary merc-y exactly) and pasted back together.
+* The master exceeds the service's per-export size cap, so it is fetched as
+  abutting blocks — ``ceil(height / export_max_h)`` rows (and, for a service
+  that also caps width, ``ceil(width / export_max_w)`` columns), with no
+  overlap margin: neighbors share their boundary exactly — and pasted back
+  together.
 * Each pyramid tile is rendered by intersecting the tile with the master
   (a tile can be *larger* than the master at low zoom), resampling that overlap,
   and pasting it into a transparent 256² tile. Fully-transparent tiles are
@@ -54,17 +56,19 @@ class MasterGrid:
 
 @dataclass(frozen=True)
 class StripSpec:
-    """One vertical export request making up the master.
+    """One export request making up the master.
 
     Attributes:
-        bbox: The strip's EPSG:3857 bounds.
+        bbox: The block's EPSG:3857 bounds.
         size: ``(width, height)`` in pixels.
-        paste_y: The strip's top edge in master-pixel coordinates.
+        paste_y: The block's top edge in master-pixel coordinates.
+        paste_x: The block's left edge in master-pixel coordinates.
     """
 
     bbox: Bbox
     size: tuple[int, int]
     paste_y: int
+    paste_x: int = 0
 
 
 def master_grid(layer: RasterLayer) -> MasterGrid:
@@ -78,27 +82,41 @@ def master_grid(layer: RasterLayer) -> MasterGrid:
     return MasterGrid(z, x0, y0, x1, y1, width, height, (xmin, ymin, xmax, ymax))
 
 
-def strip_specs(grid: MasterGrid, export_max_h: int) -> list[StripSpec]:
-    """Split the master into abutting vertical strips under the export cap.
+def strip_specs(
+    grid: MasterGrid, export_max_h: int, export_max_w: int | None = None
+) -> list[StripSpec]:
+    """Split the master into abutting export blocks under the service's caps.
 
     Args:
         grid: The master grid.
         export_max_h: The service's per-export height cap.
+        export_max_w: The service's per-export width cap; None = wide enough
+            for the whole master (one column).
 
     Returns:
-        Top-to-bottom strip specs whose pixel heights sum to the master height
-        and whose bboxes tile the master with no gap or overlap.
+        Block specs, top-to-bottom then left-to-right, whose pixel sizes sum
+        to the master's and whose bboxes tile it with no gap or overlap.
     """
     width, height = grid.width, grid.height
     xmin, ymin, xmax, ymax = grid.merc_bounds
-    n = max(1, math.ceil(height / export_max_h))
-    rows = [round(i * height / n) for i in range(n + 1)]
+    n_rows = max(1, math.ceil(height / export_max_h))
+    n_cols = max(1, math.ceil(width / export_max_w)) if export_max_w else 1
+    rows = [round(i * height / n_rows) for i in range(n_rows + 1)]
+    cols = [round(i * width / n_cols) for i in range(n_cols + 1)]
     specs: list[StripSpec] = []
-    for i in range(n):
-        py0, py1 = rows[i], rows[i + 1]
+    for r in range(n_rows):
+        py0, py1 = rows[r], rows[r + 1]
         s_ymax = ymax - (ymax - ymin) * py0 / height
         s_ymin = ymax - (ymax - ymin) * py1 / height
-        specs.append(StripSpec((xmin, s_ymin, xmax, s_ymax), (width, py1 - py0), py0))
+        for c in range(n_cols):
+            px0, px1 = cols[c], cols[c + 1]
+            # The outer edges are the master's own bounds, not a recomputation
+            # of them (a float round trip can land one ulp off).
+            s_xmin = xmin if px0 == 0 else xmin + (xmax - xmin) * px0 / width
+            s_xmax = xmax if px1 == width else xmin + (xmax - xmin) * px1 / width
+            specs.append(
+                StripSpec((s_xmin, s_ymin, s_xmax, s_ymax), (px1 - px0, py1 - py0), py0, px0)
+            )
     return specs
 
 
@@ -119,7 +137,7 @@ def assemble_master(
     for spec, strip in zip(specs, strips, strict=True):
         if strip.size != spec.size:
             strip = strip.resize(spec.size, Image.Resampling.LANCZOS)
-        master.paste(strip, (0, spec.paste_y))
+        master.paste(strip, (spec.paste_x, spec.paste_y))
     return master
 
 
