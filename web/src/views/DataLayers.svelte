@@ -1,5 +1,10 @@
 <script lang="ts">
-  import { groupedLayersFor, type LayerId, type MapViewPath } from '../lib/layerRegistry'
+  import {
+    groupedLayersFor,
+    isFrameLayer,
+    type LayerId,
+    type MapViewPath,
+  } from '../lib/layerRegistry'
   import { reapply } from '../lib/labels'
   import type { MapView as MapViewType } from '../lib/map'
   import { CATEGORY_GROUPS } from '../lib/places'
@@ -54,7 +59,7 @@
           </label>
           <div class="label-hint">{layer.hint}</div>
           {#if layers.status[layer.id]}<p class="label-hint">{layers.status[layer.id]}</p>{/if}
-          {#if layer.clock}
+          {#if isFrameLayer(layer)}
             <div class="label-row">
               <h4>
                 Opacity <span class="label-val">{Math.round(layers.opacityOf(layer.id) * 100)}%</span>

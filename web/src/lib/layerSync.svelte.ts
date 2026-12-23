@@ -27,12 +27,19 @@ import { errMsg } from './errors'
 import { nearestIndex } from './frameClock'
 import { emptyFC, nearestByTime } from './geo'
 import { setPoiCategories, setSuppressedIds } from './labels'
-import { LAYERS, type LayerDef, type LayerId, type MapViewPath } from './layerRegistry'
+import {
+  isFrameLayer,
+  LAYERS,
+  type LayerDef,
+  type LayerId,
+  type MapViewPath,
+} from './layerRegistry'
 import type { MapView as MapViewType } from './map'
 import { clearPhone, clearPhoneLive, syncPhone, syncPhoneLive } from './phone'
 import { clearPlaces, expandGroups, syncPlaces } from './places'
 import { annotations } from './stores/annotations.svelte'
 import { axisFor, type TimeAxis } from './stores/axis.svelte'
+import { layerMeta } from './stores/layerMeta.svelte'
 import { layers } from './stores/layers.svelte'
 import { selection } from './stores/selection.svelte'
 import { track } from './stores/track.svelte'
@@ -75,7 +82,7 @@ function clearDisabled(view: View, path: MapViewPath): void {
   if (!layers.isOn(path, 'places')) clearPlaces(view)
   if (!layers.isOn(path, 'warnings')) clearWarnings(view)
   for (const def of LAYERS) {
-    if (def.clock && !layers.isOn(path, def.id)) view.setDeckHidden(def.id, true)
+    if (isFrameLayer(def) && !layers.isOn(path, def.id)) view.setDeckHidden(def.id, true)
   }
 }
 
@@ -91,7 +98,7 @@ function clearDisabled(view: View, path: MapViewPath): void {
  * @param getView Reactive getter for the engine façade.
  * @param path The routed map view.
  * @param axis The view's time axis.
- * @param def The frame layer (carries its clock contract).
+ * @param def The frame layer (its clock is served — `layerMeta`).
  */
 function mountFrameLayer(
   getView: () => View | undefined,
@@ -100,13 +107,13 @@ function mountFrameLayer(
   def: LayerDef,
 ): void {
   const id = def.id
-  const maxAgeMs = def.clock?.maxAgeMs ?? 0
   let wasOn = false
   let token = 0
 
   // The frame index for the window. Reaches back one max-age past the left
   // edge so the frame already true at the window's start resolves. Re-runs on
-  // every window change, including a live window's 30 s tick.
+  // every window change, including a live window's 30 s tick — and once the
+  // served clock lands, before which there is no max age to reach back by.
   $effect(() => {
     const view = getView()
     if (!view) return
@@ -121,9 +128,14 @@ function mountFrameLayer(
     }
     wasOn = true
     view.setDeckHidden(id, false)
+    const clock = layerMeta.clockOf(id)
+    if (!clock) {
+      if (layerMeta.failed) setStatus(id, 'Unavailable')
+      return
+    }
     const { from, to } = axis.window
     const mine = ++token
-    getWeatherFrames(id, from - maxAgeMs, to)
+    getWeatherFrames(id, from - clock.maxAgeMs, to)
       .then((resp) => {
         if (mine !== token) return
         const frames = [...resp.frames].sort((a, b) => a - b)
@@ -275,7 +287,8 @@ export function mountLayerSync(getView: () => View | undefined, path: MapViewPat
   }
 
   const axis = axisFor(path)
-  for (const def of LAYERS) if (def.clock) mountFrameLayer(getView, path, axis, def)
+  layerMeta.load()
+  for (const def of LAYERS) if (isFrameLayer(def)) mountFrameLayer(getView, path, axis, def)
   mountClock(getView, path, axis)
 
   // GPS track — the shared track store's window. The camera refits once per

@@ -13,6 +13,8 @@
  * was (plans/data-layers-plan.md L1).
  */
 
+import type { WeatherRasterMeta, WeatherVectorMeta } from './api'
+
 /** A route rendered over the shared map engine. */
 export type MapViewPath = '/map' | '/drive' | '/weather'
 
@@ -43,7 +45,11 @@ export interface LegendItem {
   color: string
 }
 
-/** A frame layer's time contract (plans/data-layers-plan.md T1). */
+/**
+ * A frame layer's time contract (plans/data-layers-plan.md T1). Owned by the
+ * backend registry and read from `/api/weather/layers` (the `layerMeta`
+ * store) — this table deliberately carries no copy.
+ */
 export interface LayerClock {
   /** Nominal spacing between frames. */
   cadenceMs: number
@@ -66,8 +72,6 @@ export interface LayerDef {
   defaultOn: readonly MapViewPath[]
   /** Static legend swatches (dynamic legends are built by the chip itself). */
   legend?: readonly LegendItem[]
-  /** Cadence + max age; present exactly on `frame` layers. */
-  clock?: LayerClock
 }
 
 /** Panel section headings, in display order. */
@@ -160,9 +164,6 @@ export const LAYERS: readonly LayerDef[] = [
     time: 'frame',
     views: ['/map', '/weather'],
     defaultOn: ['/weather'],
-    // ~7 min upstream cycles; an echo is stale within a couple of them, so
-    // radar vanishes in capture gaps instead of holding a wrong picture.
-    clock: { cadenceMs: 7 * 60_000, maxAgeMs: 15 * 60_000 },
   },
   {
     id: 'warnings',
@@ -177,6 +178,28 @@ export const LAYERS: readonly LayerDef[] = [
 ]
 
 const BY_ID = new Map<LayerId, LayerDef>(LAYERS.map((l) => [l.id, l]))
+
+/** Whether a layer draws one frame per instant (and so has a clock and a deck). */
+export function isFrameLayer(def: LayerDef): boolean {
+  return def.time === 'frame'
+}
+
+/**
+ * The clocks of the served registry's raster layers, by layer id.
+ *
+ * @param served The `/api/weather/layers` entries.
+ */
+export function clocksFrom(
+  served: readonly (WeatherRasterMeta | WeatherVectorMeta)[],
+): Record<string, LayerClock> {
+  const clocks: Record<string, LayerClock> = {}
+  for (const entry of served) {
+    if (entry.kind === 'raster') {
+      clocks[entry.id] = { cadenceMs: entry.cadence_ms, maxAgeMs: entry.max_age_ms }
+    }
+  }
+  return clocks
+}
 
 /** Look a layer up by id. */
 export function layerDef(id: LayerId): LayerDef {

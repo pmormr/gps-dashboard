@@ -6,8 +6,10 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  clocksFrom,
   defaultEnabled,
   groupedLayersFor,
+  isFrameLayer,
   LAYER_GROUPS,
   LAYERS,
   layerDef,
@@ -37,8 +39,37 @@ describe('registry table', () => {
     expect(layersFor('/drive')).toEqual([])
   })
 
-  it('gives a clock to exactly the frame layers', () => {
-    for (const layer of LAYERS) expect(layer.clock != null).toBe(layer.time === 'frame')
+  it('marks radar as the one frame layer', () => {
+    expect(LAYERS.filter(isFrameLayer).map((l) => l.id)).toEqual(['radar'])
+  })
+
+  it('reads clocks off the served raster entries only', () => {
+    const raster = {
+      id: 'radar',
+      kind: 'raster' as const,
+      label: 'Radar',
+      attribution: 'NOAA',
+      cadence_ms: 420_000,
+      max_age_ms: 900_000,
+      retention_ms: 1,
+      min_zoom: 2,
+      max_zoom: 8,
+      bounds: [-126, 24, -66, 49] as [number, number, number, number],
+      encoding: 'color' as const,
+      scale: null,
+      legend: [],
+      frames: { count: 0, oldest: null, newest: null },
+    }
+    const vector = {
+      id: 'warnings',
+      kind: 'vector' as const,
+      label: 'Watches & warnings',
+      attribution: 'NOAA',
+      retention_ms: 1,
+    }
+    expect(clocksFrom([raster, vector])).toEqual({
+      radar: { cadenceMs: 420_000, maxAgeMs: 900_000 },
+    })
   })
 
   it('looks a layer up by id', () => {

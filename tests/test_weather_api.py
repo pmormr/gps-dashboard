@@ -41,6 +41,48 @@ def _stage_frame(frame_ms: int) -> None:
     archive.pack_frame(RADAR, frame_ms, [(8, 40, 90, tile)])
 
 
+def test_layers_lists_the_registry(wclient):
+    _stage_frame(1000)
+    _stage_frame(3000)
+    body = wclient.get('/api/weather/layers').get_json()
+    by_id = {entry['id']: entry for entry in body['layers']}
+    assert list(by_id) == ['radar', 'warnings']
+    radar = by_id['radar']
+    assert radar['kind'] == 'raster'
+    assert radar['cadence_ms'] == archive.duration_ms(RADAR.cadence)
+    assert radar['max_age_ms'] == archive.duration_ms(RADAR.max_age)
+    assert radar['retention_ms'] == 30 * 86_400_000
+    assert radar['bounds'] == [-126.3, 24.9, -66.9, 49.4]
+    assert (radar['min_zoom'], radar['max_zoom']) == (2, 8)
+    assert radar['encoding'] == 'color'
+    assert radar['scale'] is None
+    assert radar['frames'] == {'count': 2, 'oldest': 1000, 'newest': 3000}
+    assert by_id['warnings']['kind'] == 'vector'
+    assert by_id['warnings']['retention_ms'] == 30 * 86_400_000
+
+
+def test_layers_empty_archive_has_null_span(wclient):
+    radar = wclient.get('/api/weather/layers').get_json()['layers'][0]
+    assert radar['frames'] == {'count': 0, 'oldest': None, 'newest': None}
+
+
+def test_layers_describes_a_value_scale(wclient, monkeypatch):
+    from dataclasses import replace
+
+    from weather import registry
+    from weather.registry import ValueScale
+
+    scale = ValueScale(unit='°F', offset=61, stops=((-60.0, (145, 60, 160)), (194.0, (60, 0, 40))))
+    monkeypatch.setitem(registry.RASTER_LAYERS, 'radar', replace(RADAR, scale=scale))
+    radar = wclient.get('/api/weather/layers').get_json()['layers'][0]
+    assert radar['encoding'] == 'value'
+    assert radar['scale'] == {
+        'unit': '°F',
+        'offset': 61,
+        'stops': [[-60.0, '#913ca0'], [194.0, '#3c0028']],
+    }
+
+
 def test_frames_empty_archive(wclient):
     resp = wclient.get('/api/weather/radar/frames')
     assert resp.status_code == 200

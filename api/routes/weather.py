@@ -1,26 +1,111 @@
-"""Weather-archive delivery: per-frame PMTiles + the frame index.
+"""Weather-archive delivery: layer metadata, per-frame PMTiles, frame indexes.
 
-Serves the rolling radar archive the fetcher (``tools/fetch_weather.py``) writes:
-each frame's PMTiles by byte-range (the ``osm.pmtiles`` serving model — the
-browser range-reads only the tiles in view) and a JSON index of available frame
-instants the frontend builds its scrubber/animation and tile URLs from.
-Read-only; the archive is owned by the ``weather-fetch`` timer. Archive health
-lives in the ``/data`` chunk registry, not a bespoke status endpoint here.
+Serves the rolling archive the fetcher (``tools/fetch_weather.py``) writes:
+the registry's layer metadata (the time contract the frontend's playhead
+resolves frames with), each frame's PMTiles by byte-range (the ``osm.pmtiles``
+serving model — the browser range-reads only the tiles in view) and a JSON
+index of a layer's available frame instants. Read-only; the archive is owned
+by the ``weather-fetch`` timer. Archive health lives in the ``/data`` chunk
+registry, not a bespoke status endpoint here.
 """
 
 from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from typing import Any
 
 from flask import Blueprint, Response, abort, jsonify, request, send_file
 
 from api.params import ErrorResponse, parse_time
 from common.timefmt import epoch_seconds, format_canonical, now_canonical
 from weather import archive, registry
-from weather.registry import RASTER_LAYERS, VECTOR_LAYERS
+from weather.registry import RASTER_LAYERS, VECTOR_LAYERS, RasterLayer, VectorLayer
 
 weather_bp = Blueprint('weather', __name__)
+
+
+def _hex(rgb: tuple[int, int, int]) -> str:
+    """An RGB triple as a CSS hex color."""
+    return '#{:02x}{:02x}{:02x}'.format(*rgb)
+
+
+def _describe_raster(layer: RasterLayer) -> dict[str, Any]:
+    """One raster layer's metadata entry (see :func:`weather_layers`)."""
+    count, oldest, newest = archive.frame_span(layer.id)
+    scale = layer.scale
+    return {
+        'id': layer.id,
+        'kind': 'raster',
+        'label': layer.label,
+        'attribution': layer.attribution,
+        'cadence_ms': archive.duration_ms(layer.cadence),
+        'max_age_ms': archive.duration_ms(layer.max_age),
+        'retention_ms': archive.duration_ms(layer.retention),
+        'min_zoom': layer.min_zoom,
+        'max_zoom': layer.max_zoom,
+        'bounds': [
+            layer.lon_bounds[0],
+            layer.lat_bounds[0],
+            layer.lon_bounds[1],
+            layer.lat_bounds[1],
+        ],
+        'encoding': 'value' if scale else 'color',
+        'scale': (
+            {
+                'unit': scale.unit,
+                'offset': scale.offset,
+                'stops': [[value, _hex(rgb)] for value, rgb in scale.stops],
+            }
+            if scale
+            else None
+        ),
+        'legend': [{'label': stop.label, 'color': stop.color} for stop in layer.legend],
+        'frames': {
+            'count': count,
+            'oldest': oldest if count else None,
+            'newest': newest if count else None,
+        },
+    }
+
+
+def _describe_vector(layer: VectorLayer) -> dict[str, Any]:
+    """One vector layer's metadata entry (see :func:`weather_layers`)."""
+    return {
+        'id': layer.id,
+        'kind': 'vector',
+        'label': layer.label,
+        'attribution': layer.attribution,
+        'retention_ms': archive.duration_ms(layer.retention),
+    }
+
+
+@weather_bp.get('/api/weather/layers')
+def weather_layers() -> Response:
+    """Every registered weather layer's metadata, in registry order.
+
+    The registry is the one owner of a layer's time contract; the frontend
+    reads it here rather than keeping a copy. A raster entry carries
+    ``cadence_ms`` / ``max_age_ms`` (how the playhead resolves a frame),
+    ``retention_ms``, the zoom range and ``bounds`` (``[west, south, east,
+    north]``), its tile ``encoding`` — ``color`` (server-colored, with a
+    ``legend`` of ``{label, color}`` swatches) or ``value`` (the palette index
+    is the value: ``scale`` gives ``unit``, ``offset`` and the ramp ``stops``
+    as ``[value, "#rrggbb"]``) — and a ``frames`` archive summary. A vector
+    entry carries ``label`` / ``attribution`` / ``retention_ms``.
+
+    Returns:
+        ``{generated_at, layers}``.
+    """
+    return jsonify(
+        {
+            'generated_at': now_canonical(),
+            'layers': [
+                *(_describe_raster(layer) for layer in RASTER_LAYERS.values()),
+                *(_describe_vector(layer) for layer in VECTOR_LAYERS.values()),
+            ],
+        }
+    )
 
 
 @weather_bp.get('/tiles/weather/<layer>/<int:frame_ts>.pmtiles')
@@ -71,7 +156,7 @@ def _bound_ms(name: str) -> tuple[int | None, ErrorResponse | None]:
 def weather_frames(layer: str) -> Response | ErrorResponse:
     """Available frame instants for a layer, newest first.
 
-    The full list spans the layer's retention (14 d for radar). Two ways to
+    The full list spans the layer's retention. Two ways to
     trim it: ``?window=<hours>`` keeps the trailing window (a float — the
     cheap recent-only fetch), and ``?start=``/``?end=`` (ISO-8601, either or
     both, inclusive) keep an explicit span — what a time-window playhead reads.

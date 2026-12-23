@@ -20,7 +20,14 @@ import {
   stepInstant,
   leadLayer,
 } from '../frameClock'
-import { LAYERS, type LayerDef, type LayerId, type MapViewPath } from '../layerRegistry'
+import {
+  isFrameLayer,
+  LAYERS,
+  type LayerDef,
+  type LayerId,
+  type MapViewPath,
+} from '../layerRegistry'
+import { layerMeta } from './layerMeta.svelte'
 import { layers } from './layers.svelte'
 import { PlayheadStore } from './playhead.svelte'
 import { selection, SelectionStore } from './selection.svelte'
@@ -92,40 +99,44 @@ export class TimeAxis {
 
   /** The frame layers a view has enabled, in registry order. */
   frameLayers(view: MapViewPath): LayerDef[] {
-    return LAYERS.filter((l) => l.clock && layers.isOn(view, l.id))
+    return LAYERS.filter((l) => isFrameLayer(l) && layers.isOn(view, l.id))
   }
 
   /** The enabled frame layers with loaded frames, as clock inputs. */
   private clockLayers(view: MapViewPath): ClockLayer[] {
     return this.frameLayers(view).flatMap((l) => {
       const frames = this.frames[l.id]
-      return frames && l.clock ? [{ id: l.id, frames, ...l.clock }] : []
+      const clock = layerMeta.clockOf(l.id)
+      return frames && clock ? [{ id: l.id, frames, ...clock }] : []
     })
   }
 
   /** The frame a layer draws now (T1; live shows the newest regardless of age — T2). */
   frameFor(layer: LayerDef): number | null {
     const frames = this.frames[layer.id]
-    if (!frames || !layer.clock) return null
-    return frameAt(frames, this.instant, layer.clock.maxAgeMs, this.live)
+    const clock = layerMeta.clockOf(layer.id)
+    if (!frames || !clock) return null
+    return frameAt(frames, this.instant, clock.maxAgeMs, this.live)
   }
 
   /** What a layer is doing at the playhead — loading, failed, a frame, or a gap. */
   statusOf(layer: LayerDef): FrameStatus {
     const frames = this.frames[layer.id]
-    if (this.failed[layer.id]) return { kind: 'failed' }
-    if (!frames || !layer.clock) return { kind: 'loading' }
+    const clock = layerMeta.clockOf(layer.id)
+    if (this.failed[layer.id] || (!clock && layerMeta.failed)) return { kind: 'failed' }
+    if (!frames || !clock) return { kind: 'loading' }
     if (!frames.length) return { kind: 'empty' }
     const frame = this.frameFor(layer)
     if (frame != null) return { kind: 'shown', frame }
-    return { kind: 'gap', gap: gapAt(frames, this.window, layer.clock.maxAgeMs, this.instant) }
+    return { kind: 'gap', gap: gapAt(frames, this.window, clock.maxAgeMs, this.instant) }
   }
 
   /** A layer's coverage holes across the window, for its scrubber lane. */
   gapsOf(layer: LayerDef): Span[] {
     const frames = this.frames[layer.id]
-    if (!frames || !layer.clock) return []
-    return coverageGaps(frames, this.window, layer.clock.maxAgeMs)
+    const clock = layerMeta.clockOf(layer.id)
+    if (!frames || !clock) return []
+    return coverageGaps(frames, this.window, clock.maxAgeMs)
   }
 
   /** Step the playhead one lead-layer frame; a no-op at the window's edge. */

@@ -472,6 +472,56 @@ export function getPlacesNearby(
   return getJSON<NearbyResponse>(`/api/places/nearby?${query}`, signal)
 }
 
+/** A value-index layer's scale: `value = index - offset`, colored by the ramp. */
+export interface WeatherScale {
+  unit: string
+  offset: number
+  /** Ramp stops as `[value, "#rrggbb"]`, ascending. */
+  stops: [number, string][]
+}
+
+/** A raster weather layer's registry entry (mirrors /api/weather/layers). */
+export interface WeatherRasterMeta {
+  id: string
+  kind: 'raster'
+  label: string
+  attribution: string
+  /** Nominal spacing between frames. */
+  cadence_ms: number
+  /** How long a frame stays true after its instant. */
+  max_age_ms: number
+  retention_ms: number
+  min_zoom: number
+  max_zoom: number
+  /** `[west, south, east, north]` degrees. */
+  bounds: [number, number, number, number]
+  /** `color` = server-colored tiles; `value` = the palette index is the value. */
+  encoding: 'color' | 'value'
+  scale: WeatherScale | null
+  legend: { label: string; color: string }[]
+  frames: { count: number; oldest: number | null; newest: number | null }
+}
+
+/** A vector weather layer's registry entry. */
+export interface WeatherVectorMeta {
+  id: string
+  kind: 'vector'
+  label: string
+  attribution: string
+  retention_ms: number
+}
+
+/** The weather-layer registry as served. */
+export interface WeatherLayers {
+  generated_at: string
+  layers: (WeatherRasterMeta | WeatherVectorMeta)[]
+}
+
+/** Fetch the weather-layer registry — the owner of every layer's time contract. */
+export function getWeatherLayers(): Promise<WeatherLayers> {
+  return getJSON<WeatherLayers>('/api/weather/layers')
+}
+
 /** The weather-radar frame index (mirrors /api/weather/<layer>/frames). */
 export interface WeatherFrames {
   layer: string
