@@ -1,14 +1,68 @@
 # Data layers plan — one layer system, one panel, one time window + playhead
 
-**Status:** shaped 2026-12-22; P0 spikes run + picks locked 2026-12-23; no
-code yet — P1 next, walking the phases one at a time. Unifies every map overlay (GPS track, phone, drone,
+**Status:** P0–P2 done and **deployed 2026-12-23** (main `4e4a67b2`, both
+remotes); **P3 is next** — see *Where we are* below. Unifies every map overlay (GPS track, phone, drone,
 places, radar, warnings, new weather layers) behind one frontend registry and
 one **Data layers** panel — the move the shared map engine made for maps — and
 grows the weather tier (rain totals, snow depth, temperature history,
 forecast). Weather capture detail stays in `plans/weather-plan.md`; this plan
 owns the layer system, the time model, and the new layer list.
 
+## Where we are (handoff, 2026-12-23)
+
+**Live on the Pi:** the layer registry + unified Data layers panel with
+per-view enabled sets and cameras (P1); the time-window playhead, keyed raster
+decks and Weather-as-preset (P2); radar retention back at 14 days (L9); the
+frames route's `start`/`end`; and the truncated-range-read fix. The frontend's
+current state and traps are in `.claude/modules/frontend.md` (*Data layers*,
+*Time axes + playhead*, *Frame layers*) — not repeated here.
+
+**Verified:** full Python + frontend suites green at the push; headless
+Chromium against the deployed Pi build — Weather loop playback in strict
+order with zero skips, Map ↔ Weather ↔ Drive layer sets and cameras, no
+console errors. **Not verified:** anything on a phone or in Safari (P0 c and
+the P1/P2 on-device checks are open), and the 14-day archive has only just
+started filling, so long-window radar scrubbing on Map has little data yet.
+
+**Next session — P3 (backend seams), not yet broken down.** Draft the
+item list first and walk it. What P3 has to deliver for P4:
+1. Fix the flagged `pyproject.toml` omission of `weather` (below) before
+   adding modules to that package.
+2. Fetch variants per source kind on the registry — `RasterLayer` is still
+   radar-shaped (`subset`, `export_max_h`, `ImageServerClient` hard-wired in
+   `tools/fetch_weather.py`). P4 needs, in order: ImageServer-catalog (rain
+   totals — frame key = `idp_filedate`), MapServer-export (snow depth), and
+   the GRIB path (temperature — the P0 decoders live only as throwaway
+   spike scripts and must be written properly, with tests: template 5.0
+   unpack, template 5.3 unpack, the Lambert → Mercator mesh warp, PNG8
+   value-index tiles; the P0 results section has every constant and trap).
+3. Retention in hours (temperature keeps a month — L8), per-layer `/data`
+   chunks (today one `weather_radar` chunk).
+4. `/api/weather/layers` metadata (label, legend, cadence, maxAge,
+   attribution) — the frontend registry's `clock` values are constants until
+   this exists.
+5. The rolling vector store for clock-aware warnings (T7); until then the
+   frontend draws warnings only while live.
+
+**Then P4** (rain totals → snow depth → RTMA temperature → forecast
+temperature with T9's forecast reach) and **P5** (fold landed state into a
+`weather.md` module, trim `weather-plan.md`). On the frontend a new raster
+layer is a registry entry with a `clock`; z-order between decks and a legend
+ramp for value tiles are the two pieces P4 still has to design.
+
+**How this was verified without deploying** (worth reusing): run
+`VITE_API_TARGET=http://192.168.42.178 npx vite --port 5199` in `web/` — the
+dev build with the Pi's live API and tiles — and drive it with
+`playwright-cli`. SPA navigation from `eval`: `history.pushState({}, '',
+'/weather'); dispatchEvent(new PopStateEvent('popstate'))`.
+`window.__vanos.map` exposes `getCamera()`, `getDeckShownFrame('radar')`
+and `deckSwapPending()` for assertions. The dev proxy serves the *deployed*
+API, so a backend change is only exercised after a push.
+
 ## Where it stands today (the seams)
+
+*(The pre-work survey, kept for the backend half — the frontend seams it
+lists are closed.)*
 
 - Three disjoint overlay worlds: Map's data layers (bespoke fields in
   `stores/layers.svelte.ts` + hand-written toggles in `DataLayers.svelte` +
@@ -221,16 +275,17 @@ repo.
   sends 1 y immutable; pmtiles.js uses the default cache except Chrome on
   Windows). (d) Confirm the shared camera leaks between map views today
   (`mapHost.ts` only shows/hides).
-- **P1 — Frontend layer registry + unified Data layers panel**, wrapping the
+- **P1 — Frontend layer registry + unified Data layers panel** ✅ deployed
+  2026-12-23, wrapping the
   existing layers unchanged underneath (track, stops, phone, phone-live,
   drone, places, radar, warnings). Per-view enabled sets + camera memory (L1).
   Absorbs frontend.md's "Data-layers continuation" (stops-as-a-layer; trail
   color-by stays deferred).
-- **P2 — Playhead + keyed raster deck.** Time-based playhead in the TimeDock
+- **P2 — Playhead + keyed raster deck** ✅ deployed 2026-12-23. Time-based playhead in the TimeDock
   (T1–T6, T8), deck keyed by layer id (L4), decks stay resident while a view is hidden so
   the Weather round-trip is instant, generalized hold-don't-skip (L3). Weather
   tab becomes the preset (L2).
-- **P3 — Backend seams.** Fetch-variant per source kind (ImageServer-time,
+- **P3 — Backend seams** ← next. Fetch-variant per source kind (ImageServer-time,
   ImageServer-catalog, MapServer-export, WMS, GRIB), retention in hours,
   `/api/weather/layers` metadata (label, legend, cadence, maxAge,
   attribution), per-layer `/data` chunks, the rolling vector store (T7).
