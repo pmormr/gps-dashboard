@@ -15,7 +15,8 @@ from datetime import UTC, datetime
 
 from flask import Blueprint, Response, abort, jsonify, request, send_file
 
-from common.timefmt import format_canonical, now_canonical
+from api.params import ErrorResponse, parse_time
+from common.timefmt import epoch_seconds, format_canonical, now_canonical
 from weather import archive, registry
 from weather.registry import RASTER_LAYERS, VECTOR_LAYERS
 
@@ -47,21 +48,43 @@ def weather_pmtiles(layer: str, frame_ts: int) -> Response:
     return send_file(path, mimetype='application/octet-stream', conditional=True)
 
 
+def _bound_ms(name: str) -> tuple[int | None, ErrorResponse | None]:
+    """Read an optional ISO-8601 query param as an epoch-ms frame bound.
+
+    Args:
+        name: The query param (``start`` or ``end``).
+
+    Returns:
+        ``(ms, None)``, ``(None, None)`` when the param is absent, or
+        ``(None, error_response)`` when it is malformed.
+    """
+    raw = request.args.get(name)
+    if not raw:
+        return None, None
+    canonical, err = parse_time(raw, name)
+    if err or canonical is None:
+        return None, err
+    return round(epoch_seconds(canonical) * 1000), None
+
+
 @weather_bp.get('/api/weather/<layer>/frames')
-def weather_frames(layer: str) -> Response:
+def weather_frames(layer: str) -> Response | ErrorResponse:
     """Available frame instants for a layer, newest first.
 
-    The animation window is the head of the list (``frames[:N]`` = the recent
-    loop); the full list spans the layer's retention (14 d for radar).
-    ``?window=<hours>`` trims to the trailing window (a float) for a cheap
-    recent-only fetch.
+    The full list spans the layer's retention (14 d for radar). Two ways to
+    trim it: ``?window=<hours>`` keeps the trailing window (a float — the
+    cheap recent-only fetch), and ``?start=``/``?end=`` (ISO-8601, either or
+    both, inclusive) keep an explicit span — what a time-window playhead reads.
+    A caller resolving "the frame true at the window's left edge" widens
+    ``start`` by the layer's max age itself.
 
     Args:
         layer: The raster layer id.
 
     Returns:
         ``{layer, generated_at, count, newest, oldest, frames}`` — ``frames``
-        descending epoch-ms; ``newest``/``oldest`` null when the archive is empty.
+        descending epoch-ms; ``newest``/``oldest`` null when nothing matches.
+        400 on a malformed ``start``/``end``.
     """
     if layer not in RASTER_LAYERS:
         abort(404)
@@ -70,6 +93,16 @@ def weather_frames(layer: str) -> Response:
     if window is not None:
         cutoff = int(datetime.now(UTC).timestamp() * 1000) - int(window * 3_600_000)
         frames = [f for f in frames if f >= cutoff]
+    start_ms, err = _bound_ms('start')
+    if err:
+        return err
+    end_ms, err = _bound_ms('end')
+    if err:
+        return err
+    if start_ms is not None:
+        frames = [f for f in frames if f >= start_ms]
+    if end_ms is not None:
+        frames = [f for f in frames if f <= end_ms]
     return jsonify(
         {
             'layer': layer,

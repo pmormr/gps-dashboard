@@ -7,6 +7,8 @@ chunk surfacing the radar archive.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 from PIL import Image
 
@@ -26,6 +28,11 @@ def wclient(tmp_path, monkeypatch):
     app = create_app()
     app.config.update(TESTING=True)
     return app.test_client()
+
+
+def _iso(frame_ms: int) -> str:
+    """Format an epoch-ms frame key as the ISO-8601 the API takes."""
+    return datetime.fromtimestamp(frame_ms / 1000, tz=UTC).isoformat().replace('+00:00', 'Z')
 
 
 def _stage_frame(frame_ms: int) -> None:
@@ -68,6 +75,34 @@ def test_frames_window_trims_to_recent(wclient):
     _stage_frame(old)
     body = wclient.get('/api/weather/radar/frames?window=1').get_json()
     assert body['frames'] == [recent]
+
+
+def test_frames_explicit_span_is_inclusive(wclient):
+    base = 1_798_000_000_000
+    for offset in (0, 60_000, 120_000, 180_000):
+        _stage_frame(base + offset)
+    body = wclient.get(
+        f'/api/weather/radar/frames?start={_iso(base + 60_000)}&end={_iso(base + 120_000)}'
+    ).get_json()
+    assert body['frames'] == [base + 120_000, base + 60_000]
+    assert body['newest'] == base + 120_000
+    assert body['oldest'] == base + 60_000
+
+
+def test_frames_span_bounds_are_independent(wclient):
+    base = 1_798_000_000_000
+    for offset in (0, 60_000, 120_000):
+        _stage_frame(base + offset)
+    after = wclient.get(f'/api/weather/radar/frames?start={_iso(base + 60_000)}').get_json()
+    assert after['frames'] == [base + 120_000, base + 60_000]
+    before = wclient.get(f'/api/weather/radar/frames?end={_iso(base + 60_000)}').get_json()
+    assert before['frames'] == [base + 60_000, base]
+
+
+def test_frames_malformed_span_400(wclient):
+    resp = wclient.get('/api/weather/radar/frames?start=yesterday')
+    assert resp.status_code == 400
+    assert 'start' in resp.get_json()['error']
 
 
 def test_frames_unknown_layer_404(wclient):
