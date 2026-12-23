@@ -90,6 +90,29 @@ class ValueScale:
     stops: tuple[tuple[float, tuple[int, int, int]], ...]
 
 
+#: The temperature ramp, °F: palette index = °F + 61, so 1..255 spans
+#: −60…194 °F in whole degrees. Observed and forecast temperature share it
+#: (one ramp both sides of now — plans/data-layers-plan.md T3).
+TEMPERATURE_SCALE = ValueScale(
+    unit='°F',
+    offset=61,
+    stops=(
+        (-60.0, (145, 60, 160)),
+        (-20.0, (200, 150, 220)),
+        (0.0, (240, 240, 250)),
+        (15.0, (120, 150, 230)),
+        (32.0, (60, 200, 230)),
+        (45.0, (60, 180, 110)),
+        (60.0, (190, 220, 80)),
+        (72.0, (250, 230, 70)),
+        (85.0, (245, 150, 50)),
+        (100.0, (220, 50, 40)),
+        (115.0, (140, 20, 60)),
+        (194.0, (60, 0, 40)),
+    ),
+)
+
+
 @dataclass(frozen=True)
 class RasterLayer:
     """A capture-while-online raster weather layer (radar and its kin).
