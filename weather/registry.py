@@ -86,9 +86,34 @@ class ArcGisLatest:
     export_max_w: int | None = None
 
 
+@dataclass(frozen=True)
+class GribIndexed:
+    """Source spec: an open archive of hourly GRIB2 files with ``.idx`` sidecars.
+
+    One file per analysis hour (RTMA in NOAA's open-data bucket); the sidecar
+    index gives each message's byte range, so one field is a single ranged
+    read instead of the whole file. Frame keys are the hours themselves —
+    enumerable without a request — and the archive reaches back years, so an
+    off-grid gap is refilled once a link returns.
+
+    Attributes:
+        bucket_url: The archive's base URL.
+        path: ``strftime`` pattern of a cycle's file under it (the frame's
+            UTC hour is formatted in).
+        message: The index name of the field to read (``"VAR:LEVEL"``).
+        convert: How the field's native value becomes the layer scale's unit
+            — a key of ``weather.drivers.CONVERSIONS``.
+    """
+
+    bucket_url: str
+    path: str
+    message: str
+    convert: str
+
+
 #: Every source kind a raster layer can name. Grows by one spec (and one
 #: driver) per new upstream kind.
-SourceSpec = ImageServerTime | ArcGisLatest
+SourceSpec = ImageServerTime | ArcGisLatest | GribIndexed
 
 
 @dataclass(frozen=True)
@@ -372,10 +397,38 @@ SNOW = RasterLayer(
     keep_empty=True,
 )
 
+#: Observed 2 m air temperature: the RTMA 2.5 km hourly analysis, read as
+#: GRIB2 and rendered here onto the shared °F ramp. The bbox is the whole RTMA
+#: grid (kept uncropped); native resolution ≈ z6.
+TEMP = RasterLayer(
+    id='temp',
+    label='Temperature',
+    source=GribIndexed(
+        bucket_url='https://noaa-rtma-pds.s3.amazonaws.com',
+        path='rtma2p5.%Y%m%d/rtma2p5.t%Hz.2dvaranl_ndfd.grb2_wexp',
+        message='TMP:2 m above ground',
+        convert='kelvin_to_fahrenheit',
+    ),
+    lon_bounds=(-138.4, -59.0),
+    lat_bounds=(19.2, 57.1),
+    min_zoom=2,
+    max_zoom=6,
+    cadence=timedelta(hours=1),
+    # An hourly analysis answers until the next one, plus the wait for it.
+    max_age=timedelta(minutes=110),
+    retention=RETENTION,
+    attribution='NOAA/NWS RTMA',
+    publish_lag=timedelta(minutes=45),
+    # ~6 MB and a few CPU-seconds per frame on the Pi: a month's backfill
+    # (720 frames) spreads over about a day of ticks instead of one long run.
+    frames_per_run=6,
+    scale=TEMPERATURE_SCALE,
+)
+
 #: Registry of raster layers, keyed by id, in bottom-to-top draw order. Grows
 #: per plans/data-layers-plan.md.
 RASTER_LAYERS: dict[str, RasterLayer] = {
-    layer.id: layer for layer in (SNOW, RAIN_1H, RAIN_24H, RAIN_72H, RADAR)
+    layer.id: layer for layer in (SNOW, RAIN_1H, RAIN_24H, RAIN_72H, TEMP, RADAR)
 }
 
 #: Watches/warnings/advisories — the vector pipeline. The nationwide

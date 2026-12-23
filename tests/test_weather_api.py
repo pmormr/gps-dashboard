@@ -70,6 +70,32 @@ def test_layers_serves_a_server_colored_legend(wclient):
     assert rain['legend'][-1] == {'label': '24″', 'color': '#ffffc0'}
 
 
+def test_value_reads_a_point_from_a_temperature_frame(wclient):
+    from weather.registry import TEMP
+
+    tile = Image.new('P', (256, 256), 93)  # index 93 = 32 °F
+    tile.putpalette([0, 0, 0] * 256)
+    archive.pack_frame(TEMP, 5000, [(6, 13, 24, tile)])  # the z6 tile over Colorado
+    body = wclient.get('/api/weather/temp/value?lat=39.74&lon=-104.99&frame=5000').get_json()
+    assert body == {
+        'layer': 'temp',
+        'frame': 5000,
+        'lat': 39.74,
+        'lon': -104.99,
+        'value': 32.0,
+        'unit': '°F',
+    }
+    off = wclient.get('/api/weather/temp/value?lat=25.0&lon=-80.0&frame=5000').get_json()
+    assert off['value'] is None
+
+
+def test_value_errors(wclient):
+    assert wclient.get('/api/weather/radar/value?lat=1&lon=1&frame=1').status_code == 404
+    assert wclient.get('/api/weather/temp/value?lat=39&lon=-105').status_code == 400
+    assert wclient.get('/api/weather/temp/value?lat=95&lon=-105&frame=1').status_code == 400
+    assert wclient.get('/api/weather/temp/value?lat=39&lon=-105&frame=777').status_code == 404
+
+
 def test_layers_empty_archive_has_null_span(wclient):
     layers = wclient.get('/api/weather/layers').get_json()['layers']
     radar = next(entry for entry in layers if entry['id'] == 'radar')

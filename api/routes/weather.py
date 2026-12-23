@@ -19,7 +19,7 @@ from flask import Blueprint, Response, abort, jsonify, request, send_file
 
 from api.params import ErrorResponse, error, parse_time
 from common.timefmt import epoch_seconds, format_canonical, now_canonical
-from weather import alerts, archive, registry
+from weather import alerts, archive, registry, valuetiles
 from weather.registry import RASTER_LAYERS, VECTOR_LAYERS, RasterLayer, VectorLayer
 
 weather_bp = Blueprint('weather', __name__)
@@ -197,6 +197,48 @@ def weather_frames(layer: str) -> Response | ErrorResponse:
             'newest': frames[0] if frames else None,
             'oldest': frames[-1] if frames else None,
             'frames': frames,
+        }
+    )
+
+
+@weather_bp.get('/api/weather/<layer>/value')
+def weather_value(layer: str) -> Response | ErrorResponse:
+    """A value-index layer's value at a point, read from an archived frame.
+
+    Tap-for-value: the caller passes the frame it is showing, so the answer is
+    the number behind the pixel on screen. ``?lat=&lon=`` in degrees,
+    ``?frame=`` the frame key (epoch-ms).
+
+    Args:
+        layer: The raster layer id; 404 unless it is a value-index layer.
+
+    Returns:
+        ``{layer, frame, lat, lon, value, unit}`` — ``value`` null where the
+        frame has no data. 400 on missing/malformed params, 404 when the
+        frame is not archived.
+    """
+    spec = RASTER_LAYERS.get(layer)
+    if spec is None or spec.scale is None:
+        abort(404)
+    lat = request.args.get('lat', type=float)
+    lon = request.args.get('lon', type=float)
+    frame = request.args.get('frame', type=int)
+    if lat is None or lon is None or frame is None:
+        return error('lat, lon and frame are required')
+    if not (-85.0 <= lat <= 85.0 and -180.0 <= lon <= 180.0):
+        return error('lat/lon out of range')
+    try:
+        value = valuetiles.value_at(spec, frame, lon, lat)
+    except FileNotFoundError:
+        abort(404)
+    return jsonify(
+        {
+            'layer': layer,
+            'frame': frame,
+            'lat': lat,
+            'lon': lon,
+            'value': value,
+            'unit': spec.scale.unit,
         }
     )
 

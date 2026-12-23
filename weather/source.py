@@ -23,6 +23,10 @@ from PIL import Image
 #: Identifying UA per the repo convention (api/routes/tiles.py, precache.py).
 USER_AGENT = 'gps-dashboard/1.0 (pmormr@gmail.com)'
 
+#: For hosts that ask for no contact (open-data buckets, plain file servers):
+#: the project's public URL identifies the client.
+REPO_USER_AGENT = 'gps-dashboard/1.0 (https://github.com/pmormr/gps-dashboard)'
+
 Bbox = tuple[float, float, float, float]
 
 

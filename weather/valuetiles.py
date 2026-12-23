@@ -17,12 +17,14 @@ of the *present* neighbors or nothing at all.
 
 from __future__ import annotations
 
+import io
 from collections.abc import Iterator
 from typing import Any
 
 from PIL import Image, ImageMath
+from pmtiles.reader import MmapSource, Reader
 
-from weather import geo
+from weather import geo, registry
 from weather.grib import NO_DATA, IndexedField
 from weather.lambert import LambertProjection
 from weather.mosaic import TILE_PX
@@ -206,3 +208,46 @@ def pyramid_tiles(field: IndexedField, layer: RasterLayer) -> Iterator[Tile]:
                 tile = tile.convert('P')
                 tile.putpalette(colors)
                 yield z, x0 + tx, y0 + ty, tile
+
+
+def value_at(layer: RasterLayer, frame_ms: int, lon: float, lat: float) -> float | None:
+    """Read a value-index layer's value at a point from an archived frame.
+
+    The tile encoding *is* the data, so the answer comes from the same archive
+    the map draws: the native-zoom tile holding the point, the palette index
+    at its pixel, minus the scale's offset.
+
+    Args:
+        layer: A value-index layer.
+        frame_ms: The frame instant (an archived frame key).
+        lon: Longitude in degrees.
+        lat: Latitude in degrees.
+
+    Returns:
+        The value in the scale's unit, or None where the frame has no data
+        (outside the grid, or a hole in it).
+
+    Raises:
+        ValueError: The layer has no value scale.
+        FileNotFoundError: The frame is not in the archive.
+    """
+    if layer.scale is None:
+        raise ValueError(f'layer {layer.id} is not a value-index layer')
+    z = layer.max_zoom
+    mx, my = geo.lonlat_to_merc(lon, lat)
+    span = 2 * geo.ORIGIN / 2**z
+    column, row = (mx + geo.ORIGIN) / span, (geo.ORIGIN - my) / span
+    x, y = int(column), int(row)
+    if not (0 <= x < 2**z and 0 <= y < 2**z):
+        return None
+    with open(registry.frame_path(layer.id, frame_ms), 'rb') as archive:
+        data = Reader(MmapSource(archive)).get(z, x, y)
+    if data is None:
+        return None
+    tile = Image.open(io.BytesIO(data))
+    if tile.mode != 'P':
+        raise ValueError(f'layer {layer.id} frame {frame_ms} is not a value-index tile')
+    index = tile.getpixel((int((column - x) * TILE_PX), int((row - y) * TILE_PX)))
+    if not isinstance(index, int) or index == NO_DATA:
+        return None
+    return float(index - layer.scale.offset)

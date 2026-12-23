@@ -103,6 +103,24 @@ def split_messages(data: bytes) -> list[bytes]:
     return messages
 
 
+def parse_index(text: str) -> dict[str, tuple[int, int | None]]:
+    """Byte ranges of the messages named by a wgrib2 ``.idx`` sidecar.
+
+    Args:
+        text: The index — one ``n:offset:d=…:VAR:LEVEL:…`` line per message.
+
+    Returns:
+        ``"VAR:LEVEL"`` → ``(first byte, last byte)``; the last is None for
+        the file's final message.
+    """
+    rows = [line.split(':') for line in text.splitlines() if line.count(':') >= 5]
+    ranges: dict[str, tuple[int, int | None]] = {}
+    for row, following in zip(rows, [*rows[1:], None], strict=True):
+        end = int(following[1]) - 1 if following else None
+        ranges[f'{row[3]}:{row[4]}'] = (int(row[1]), end)
+    return ranges
+
+
 def sections(message: bytes) -> dict[int, bytes]:
     """Split one GRIB2 message into its numbered sections.
 

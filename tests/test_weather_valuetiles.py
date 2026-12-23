@@ -208,3 +208,35 @@ def test_pyramid_tiles_pack_and_read_back(tmp_path, monkeypatch):
     px, py = _pixel(5, x0, y0, lon, lat)
     assert tile.mode == 'P'
     assert tile.getpixel((px, py)) == 93
+
+
+def test_value_at_reads_the_number_behind_the_pixel(tmp_path, monkeypatch):
+    from weather import archive
+
+    monkeypatch.setenv('GPS_WEATHER_ARCHIVE_DIR', str(tmp_path))
+    stripes = bytes(1 + (i // 12) * 10 for _row in range(GRID.ny) for i in range(GRID.nx))
+    archive.pack_frame(LAYER, 1000, valuetiles.pyramid_tiles(_field(stripes), LAYER))
+    proj = LambertProjection(GRID)
+    for band in (1, 4, 8):
+        lon, lat = proj.lonlat(band * 12 + 5.5, 45)
+        assert valuetiles.value_at(LAYER, 1000, lon, lat) == 1 + band * 10 - SCALE.offset
+
+
+def test_value_at_is_none_off_the_grid_and_in_a_hole(tmp_path, monkeypatch):
+    from weather import archive
+
+    monkeypatch.setenv('GPS_WEATHER_ARCHIVE_DIR', str(tmp_path))
+    rows = [bytes([0] * 60 + [93] * 60)] * GRID.ny
+    archive.pack_frame(LAYER, 1000, valuetiles.pyramid_tiles(_field(b''.join(rows)), LAYER))
+    proj = LambertProjection(GRID)
+    assert valuetiles.value_at(LAYER, 1000, *proj.lonlat(30, 45)) is None  # the hole
+    assert valuetiles.value_at(LAYER, 1000, -150.0, 60.0) is None  # no tile there
+    assert valuetiles.value_at(LAYER, 1000, *proj.lonlat(90, 45)) == 93 - SCALE.offset
+
+
+def test_value_at_needs_an_archived_value_frame(tmp_path, monkeypatch):
+    monkeypatch.setenv('GPS_WEATHER_ARCHIVE_DIR', str(tmp_path))
+    with pytest.raises(FileNotFoundError):
+        valuetiles.value_at(LAYER, 4242, -100.0, 40.0)
+    with pytest.raises(ValueError, match='not a value-index layer'):
+        valuetiles.value_at(RADAR, 4242, -100.0, 40.0)

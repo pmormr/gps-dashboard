@@ -11,22 +11,37 @@ capture loop has one thing to catch.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from datetime import UTC, datetime
 from typing import Protocol
 
 import httpx
 from PIL import Image
 
-from weather import mosaic
-from weather.registry import ArcGisLatest, ImageServerTime, RasterLayer
-from weather.source import ArcGisLatestClient, ImageServerClient, SourceError
+from weather import grib, mosaic, valuetiles
+from weather.archive import duration_ms
+from weather.registry import ArcGisLatest, GribIndexed, ImageServerTime, RasterLayer
+from weather.source import (
+    REPO_USER_AGENT,
+    ArcGisLatestClient,
+    ImageServerClient,
+    SourceError,
+)
 
 #: One pyramid tile: ``(z, x, y, image)``.
 Tile = tuple[int, int, int, Image.Image]
 
 
 class FrameDriver(Protocol):
-    """What the capture loop needs from a source."""
+    """What the capture loop needs from a source.
+
+    Attributes:
+        lists_offline: Whether :meth:`list_frames` works without a request —
+            the source's frames are enumerable and stay available, so the
+            loop can find (and refill) holes before it touches the network.
+    """
+
+    lists_offline: bool
 
     def reachable(self) -> bool:
         """Whether the upstream answers (the off-grid preflight)."""
@@ -59,6 +74,8 @@ class ImageServerTimeDriver:
     Each frame is the native-zoom master fetched as abutting export strips,
     then sliced into the pyramid (``weather/mosaic.py``).
     """
+
+    lists_offline = False
 
     def __init__(self, layer: RasterLayer, source: ImageServerTime) -> None:
         """Bind the driver to a layer and derive its master grid.
@@ -108,6 +125,8 @@ class ArcGisLatestDriver:
     older key, or a mix of both).
     """
 
+    lists_offline = False
+
     def __init__(self, layer: RasterLayer, source: ArcGisLatest) -> None:
         """Bind the driver to a layer and derive its master grid.
 
@@ -153,6 +172,117 @@ class ArcGisLatestDriver:
         self._client.close()
 
 
+#: How a GRIB field's native value becomes a layer scale's unit.
+CONVERSIONS: dict[str, Callable[[float], float]] = {
+    'kelvin_to_fahrenheit': lambda kelvin: (kelvin - 273.15) * 9 / 5 + 32,
+}
+
+_HOUR_MS = 3_600_000
+
+#: Sent on every request to a GRIB host (an injected client carries none).
+_GRIB_HEADERS = {'User-Agent': REPO_USER_AGENT}
+
+
+def _now_ms() -> int:
+    """Current time in epoch-ms."""
+    return int(datetime.now(UTC).timestamp() * 1000)
+
+
+class GribIndexedDriver:
+    """Driver for :class:`~weather.registry.GribIndexed` (RTMA temperature).
+
+    Frames are the whole UTC hours inside the layer's retention, up to the
+    newest one old enough to be published — listed with no request. A frame
+    is one ranged read of the cycle's file (found through its ``.idx``),
+    decoded straight to the layer scale's palette indices and warped into a
+    value-index pyramid (``weather/grib.py``, ``weather/valuetiles.py``).
+    """
+
+    lists_offline = True
+
+    def __init__(
+        self,
+        layer: RasterLayer,
+        source: GribIndexed,
+        *,
+        clock: Callable[[], int] = _now_ms,
+        client: httpx.Client | None = None,
+    ) -> None:
+        """Bind the driver to a layer.
+
+        Args:
+            layer: The layer being captured (its ``scale`` is required).
+            source: The layer's source spec.
+            clock: Current time in epoch-ms (tests inject a fixed one).
+            client: An httpx client to use (tests inject a MockTransport).
+
+        Raises:
+            ValueError: The layer has no value scale.
+        """
+        if layer.scale is None:
+            raise ValueError(f'layer {layer.id} needs a value scale')
+        scale, convert = layer.scale, CONVERSIONS[source.convert]
+        self._layer = layer
+        self._source = source
+        self._clock = clock
+        self._to_index = lambda native: valuetiles.index_of(scale, convert(native))
+        self._client = client or httpx.Client(timeout=120.0)
+
+    def _url(self, frame_ms: int) -> str:
+        """The URL of the cycle file for a frame hour."""
+        cycle = datetime.fromtimestamp(frame_ms / 1000, tz=UTC)
+        return f'{self._source.bucket_url.rstrip("/")}/{cycle.strftime(self._source.path)}'
+
+    def reachable(self, timeout: float = 8.0) -> bool:
+        """Whether the archive answers (a one-key listing of the bucket)."""
+        try:
+            resp = self._client.get(
+                self._source.bucket_url,
+                params={'list-type': '2', 'max-keys': '1'},
+                headers=_GRIB_HEADERS,
+                timeout=timeout,
+            )
+            return resp.status_code == 200
+        except httpx.HTTPError:
+            return False
+
+    def list_frames(self) -> list[int]:
+        """Every hour from the newest publishable one back through retention."""
+        now = self._clock()
+        newest = (now - duration_ms(self._layer.publish_lag)) // _HOUR_MS * _HOUR_MS
+        oldest = now - duration_ms(self._layer.retention)
+        return list(range(newest, oldest - 1, -_HOUR_MS))
+
+    def render(self, frame_ms: int) -> Iterable[Tile]:
+        """Read the frame hour's field by byte range and build its pyramid."""
+        url = self._url(frame_ms)
+        try:
+            index = self._client.get(f'{url}.idx', headers=_GRIB_HEADERS)
+            if index.status_code == 404:
+                raise SourceError('cycle not published')
+            index.raise_for_status()
+            span = grib.parse_index(index.text).get(self._source.message)
+            if span is None:
+                raise SourceError(f'no {self._source.message!r} message in the cycle index')
+            first, last = span
+            span_header = {'Range': f'bytes={first}-{"" if last is None else last}'}
+            message = self._client.get(url, headers=_GRIB_HEADERS | span_header)
+            message.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise SourceError(f'fetch failed: {exc}') from exc
+        try:
+            field = grib.decode_indexed(message.content, self._to_index)
+        except grib.GribError as exc:
+            raise SourceError(f'decode failed: {exc}') from exc
+        if round(field.valid_time.timestamp() * 1000) != frame_ms:
+            raise SourceError(f'cycle is valid {field.valid_time:%Y-%m-%d %H:%MZ}, not the frame')
+        return valuetiles.pyramid_tiles(field, self._layer)
+
+    def close(self) -> None:
+        """Close the archive connection pool."""
+        self._client.close()
+
+
 def open_driver(layer: RasterLayer) -> FrameDriver:
     """Build the driver for a layer's source spec.
 
@@ -170,4 +300,6 @@ def open_driver(layer: RasterLayer) -> FrameDriver:
         return ImageServerTimeDriver(layer, source)
     if isinstance(source, ArcGisLatest):
         return ArcGisLatestDriver(layer, source)
+    if isinstance(source, GribIndexed):
+        return GribIndexedDriver(layer, source)
     raise TypeError(f'no driver for source spec {type(source).__name__}')

@@ -112,24 +112,6 @@ def time_pyramid(field: grib.IndexedField) -> tuple[float, int]:
     return time.perf_counter() - start, tiles
 
 
-def parse_index(text: str) -> dict[str, tuple[int, int | None]]:
-    """Byte ranges of the messages named by a wgrib2 ``.idx`` sidecar.
-
-    Args:
-        text: The index — one ``n:offset:d=…:VAR:LEVEL:…`` line per message.
-
-    Returns:
-        ``"VAR:LEVEL"`` → ``(first byte, last byte)``; the last is None for
-        the file's final message.
-    """
-    rows = [line.split(':') for line in text.splitlines() if line.count(':') >= 5]
-    ranges: dict[str, tuple[int, int | None]] = {}
-    for row, following in zip(rows, [*rows[1:], None], strict=True):
-        end = int(following[1]) - 1 if following else None
-        ranges[f'{row[3]}:{row[4]}'] = (int(row[1]), end)
-    return ranges
-
-
 def latest_rtma(client: httpx.Client) -> tuple[str, str]:
     """Find the newest RTMA analysis the bucket holds.
 
@@ -160,7 +142,7 @@ def check_rtma(client: httpx.Client) -> bool:
     """Validate simple packing, georeferencing and the tile pyramid on RTMA."""
     url, index = latest_rtma(client)
     print(f'RTMA  {url.rsplit("/", 2)[-2]}/{url.rsplit("/", 1)[-1]}')
-    ranges = parse_index(index)
+    ranges = grib.parse_index(index)
     ok = True
 
     terrain = grib.decode_indexed(fetch_range(client, url, *ranges['HGT:surface']), height_to_index)

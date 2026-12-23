@@ -27,6 +27,8 @@ MINUTE = 60_000
 class FakeDriver:
     """A driver serving a fixed frame list from memory."""
 
+    lists_offline = False
+
     def __init__(
         self,
         frames: list[int],
@@ -35,7 +37,10 @@ class FakeDriver:
         failing: frozenset[int] = frozenset(),
         empty: frozenset[int] = frozenset(),
         list_error: bool = False,
+        lists_offline: bool = False,
     ) -> None:
+        self.lists_offline = lists_offline
+        self.probed = 0
         self.frames = frames
         self.up = up
         self.failing = failing
@@ -45,6 +50,7 @@ class FakeDriver:
         self.rendered: list[int] = []
 
     def reachable(self) -> bool:
+        self.probed += 1
         return self.up
 
     def list_frames(self) -> list[int]:
@@ -165,3 +171,21 @@ def test_open_driver_rejects_an_unknown_source():
     bogus = replace(RADAR, source=object())  # type: ignore[arg-type]
     with pytest.raises(TypeError, match='no driver'):
         drivers.open_driver(bogus)
+
+
+def test_offline_listing_refills_a_hole_behind_a_current_archive(archive_root):
+    """A backfillable source is gated on the diff, not on the newest frame."""
+    _stage(RADAR, FRAMES[0])
+    _stage(RADAR, NOW - MINUTE)  # current: a due-gate would skip this layer
+    driver = FakeDriver([NOW - MINUTE, *FRAMES], lists_offline=True)
+    assert fetch_weather.fetch_layer(RADAR, driver=driver, now_ms=NOW) == 2
+    assert driver.rendered == [FRAMES[2], FRAMES[1]]
+
+
+def test_offline_listing_with_nothing_missing_makes_no_request(archive_root):
+    for frame in FRAMES:
+        _stage(RADAR, frame)
+    driver = FakeDriver(FRAMES, lists_offline=True)
+    assert fetch_weather.fetch_layer(RADAR, driver=driver, now_ms=NOW) == 0
+    assert driver.probed == 0
+    assert driver.rendered == []

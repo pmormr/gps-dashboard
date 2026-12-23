@@ -3,8 +3,10 @@
 Timer-driven oneshot (``deploy/weather-fetch.timer``), the ``gps-db-backup`` /
 ``gps-drone-sync`` shape. Each run, per raster layer:
 
-1. Skips the layer when its next frame cannot exist upstream yet (newest on
-   disk + cadence + publish lag) — the timer ticks at the fastest layer's pace.
+1. Skips the layer when there is nothing to fetch: its next frame cannot
+   exist upstream yet (newest on disk + cadence + publish lag), or — for a
+   source whose frames are enumerable and stay available — nothing inside
+   retention is missing. The timer ticks at the fastest layer's pace.
 2. Preflights the upstream; unreachable (off-grid) is a clean no-op, exit 0 —
    only *filling* the archive needs a link.
 3. Prunes frames past the retention window *before* fetching, so a full disk
@@ -75,12 +77,20 @@ def fetch_layer(
     """
     now = _now_ms() if now_ms is None else now_ms
     have = archive.existing_frames(layer.id)
-    if not force and not archive.is_due(layer, have, now):
-        print(f'[{layer.id}] next frame not due — skipped')
-        return 0
     owned = driver is None
     source = driver if driver is not None else open_driver(layer)
     try:
+        # A source that lists its frames offline is gated on the diff itself —
+        # which also finds holes to refill; any other is gated on whether its
+        # next frame can exist yet. Either way an idle tick makes no request.
+        offline: list[int] | None = source.list_frames() if source.lists_offline else None
+        if offline is not None:
+            if not any(f not in have for f in offline):
+                print(f'[{layer.id}] up to date — skipped')
+                return 0
+        elif not force and not archive.is_due(layer, have, now):
+            print(f'[{layer.id}] next frame not due — skipped')
+            return 0
         if not source.reachable():
             print(f'[{layer.id}] upstream unreachable — no-op (off-grid)')
             return 0
@@ -89,7 +99,7 @@ def fetch_layer(
             print(f'[{layer.id}] pruned {len(pruned)} expired frame(s)')
             have -= set(pruned)
         try:
-            available = source.list_frames()
+            available = offline if offline is not None else source.list_frames()
         except SourceError as exc:
             print(f'[{layer.id}] enumeration FAILED: {exc}')
             return 0
