@@ -24,8 +24,8 @@ console errors. **Not verified:** anything on a phone or in Safari (P0 c and
 the P1/P2 on-device checks are open), and the 14-day archive has only just
 started filling, so long-window radar scrubbing on Map has little data yet.
 
-**Next session — P3 (backend seams), not yet broken down.** Draft the
-item list first and walk it. What P3 has to deliver for P4:
+**Next — P3 (backend seams).** The item list is drafted in *P3 breakdown*
+below and still has to be walked. What P3 has to deliver for P4:
 1. Fix the flagged `pyproject.toml` omission of `weather` (below) before
    adding modules to that package.
 2. Fetch variants per source kind on the registry — `RasterLayer` is still
@@ -126,6 +126,11 @@ lists are closed.)*
   went unused: both packings in play decode in pure Python (P0 results);
   `gdal-bin` is the fallback if a later field needs a packing not worth
   owning.
+
+- **L13 — Thirty days of retention for every weather layer** (user call
+  2026-12-23): radar, temperature, the alert store, and each P4 layer unless
+  its entry argues otherwise. Supersedes L9's 14 d for radar — order ~17 GB
+  at the L9 frame size; check the NVMe's free space when the bump lands.
 
 ## Time model (locked 2026-12-22)
 
@@ -399,6 +404,66 @@ Open: Safari/phone check.
   sits in P3; until then warnings stay keep-latest and are drawn only while
   the playhead is live.
 
+## P3 breakdown (approved 2026-12-23)
+
+Seams found reading the code: `fetch_layer` owns the whole capture loop and
+builds an `ImageServerClient` itself; `mosaic`/`archive` read bbox + zooms off
+`RasterLayer`, so those fields are the common core; `archive._encode_png`
+quantizes every tile (wrong for value-index tiles, where the palette is the
+data); the timer polls every layer every 5 min (fine for radar, wasteful for
+an hourly or daily product); `probes.weather_radar` is pinned to `RADAR`.
+
+- **P3.1 — Package wiring.** `weather` into hatch `packages`, ruff
+  `known-first-party`, mypy `files` (the flagged omission). Dry-run with it
+  added: mypy clean, no import reorders. It is the only root package missing.
+- **P3.2 — Split the layer spec: common core + a source spec per kind.**
+  `RasterLayer` keeps id / label / bounds / zooms / retention / attribution
+  and gains cadence, max age, legend and tile encoding; radar's
+  `service_url` / `subset` / `export_max_h` move to an `ImageServerTime`
+  source spec. One driver protocol (`reachable`, `list_frames`,
+  `render(frame) → tiles`); `fetch_layer` keeps prune → diff → capture → pack
+  and dispatches the rest. Radar moves onto it with identical output.
+  **The P3 / P4 line (locked):** each remaining driver
+  (ImageServer-catalog, MapServer-export, GRIB fetch) lands with its layer in
+  P4 — a driver with no registry entry cannot be checked against its source.
+  WMS drops out of the variant list (eliminated in P0 b).
+- **P3.3 — Retention as a duration** (`timedelta`) per layer, replacing
+  `retention_days`. Forecast's "latest issuance only" is a second policy:
+  named in the spec now, built with the forecast layer.
+- **P3.4 — Due-gating + a per-run budget in the one timer.** The 5-min tick
+  stays; a layer is not polled before its newest frame + cadence, and a
+  per-layer frames-per-run cap spreads a backfill (a month of RTMA ≈ 30 min
+  of Pi CPU) across ticks, newest first.
+- **P3.5 — GRIB library, pure + tested** (the P0 spikes rewritten):
+  section walk + Lambert grid definition, template 5.0 unpack, template 5.3
+  unpack (boustrophedon rows, primary missing values); the Lambert →
+  Mercator mesh warp onto the tile-snapped master; value-index tiles (value →
+  index, ramp palette, pyramid warped from a box-reduced *source grid* per
+  zoom, palette PNG written without quantizing). `pack_frame` takes the
+  encoding from the layer. **Fixtures (locked):** a real message is 1–6 MB,
+  so pytest uses small synthetic messages built by a test-side encoder, and
+  an online `tools/grib_validate.py` re-runs the P0 known-point checks
+  against a live message.
+- **P3.6 — `/api/weather/layers`.** Per layer: kind, label, attribution,
+  cadence, max age, zoom range, bounds, retention, encoding + legend (color
+  stops; offset / unit for value tiles), archive count / newest / oldest. The
+  frontend registry's `clock` reads it — **server-only** (locked): the
+  TypeScript constants go, no fallback copy.
+- **P3.7 — Per-layer `/data` chunks** generated from the registry
+  (`weather_<id>`, so `weather_radar` keeps its id) over one generic probe.
+- **P3.8 — Rolling alert store (T7).** Upsert by alert id on every tick; an
+  alert that leaves the active feed before its `expires` gets a `removed_at`,
+  so its drawn interval is `onset … min(ends/expires, removed_at)`. A span
+  route returns the alerts overlapping a window; the keep-latest route stays
+  for live. **Locked:** a sidecar SQLite in the archive dir, off the main DB
+  and the backup path (accepted cost: alert history is *not* rebuildable past
+  upstream's ~7 days); 30 d retention (L13).
+- **P3.9 — Clock-aware warnings on the frontend.** One fetch per window,
+  filtered by the playhead client-side so playback never waits on a request;
+  the "shown while live" limitation goes.
+- **P3.10 — Tests, docs, build, deploy check.** Module/unit docstrings that
+  still say "radar", `frontend.md`, `static/dist/`.
+
 ## Flagged (added during execution, not yet discussed)
 
 - ~~Intermittent `InvalidStateError: The source image could not be
@@ -409,4 +474,14 @@ Open: Safari/phone check.
 - `pyproject.toml` omits `weather` from the hatch `packages` list, ruff's
   `known-first-party`, and mypy's `files` (it is only in the strict override).
   Imports work today through the editable install's root path; the new GRIB
-  modules will land in that package, so fix before P3.
+  modules will land in that package, so fix before P3. (Now P3.1.)
+
+- **User-Agent on the new hosts.** `weather/source.py` (and the tile
+  proxy/precache tools) send a contact email in the UA — the NWS/USGS
+  convention. The P4 GRIB hosts (the `noaa-rtma-pds` bucket, `tgftp`) ask for
+  no contact; **approved 2026-12-23:** the repo-URL UA `common/satcat.py`
+  already uses, with the email form kept only where a service asks for it.
+
+- **Tap-for-value endpoint** (read the palette index server-side at a
+  lat/lon + instant) is implied by the P0 tile encoding but sits in no phase;
+  **approved 2026-12-23:** with the temperature layer in P4.
