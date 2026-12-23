@@ -27,7 +27,7 @@ build-backend = "hatchling.build"
 # every package on sys.path — so scripts run as `uv run tools/foo.py` can import
 # `common`, `api`, `processor`, … with no sys.path bootstrap.
 [tool.hatch.build.targets.wheel]
-packages = ["api", "broadcast", "common", "logger", "mesh", "mqttbus", "processor", "radio", "sensors", "tools", "updater"]
+packages = ["api", "broadcast", "common", "logger", "mesh", "mqttbus", "processor", "radio", "sensors", "tools", "updater", "weather"]
 
 [dependency-groups]
 dev = [
@@ -54,7 +54,7 @@ line-length = 100
 select = ["E", "F", "W", "I", "UP", "B"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["api", "broadcast", "common", "logger", "mesh", "mqttbus", "processor", "radio", "sensors", "tools", "updater"]
+known-first-party = ["api", "broadcast", "common", "logger", "mesh", "mqttbus", "processor", "radio", "sensors", "tools", "updater", "weather"]
 
 [tool.ruff.format]
 # Codebase is overwhelmingly single-quoted; keep it that way.
@@ -65,7 +65,7 @@ quote-style = "single"
 # but don't force annotations — untyped function bodies stay unchecked until a
 # module opts into the strict profile below. Strict surface ratchets outward.
 python_version = "3.11"
-files = ["api", "broadcast", "common", "logger", "mesh", "mqttbus", "processor", "radio", "sensors", "tools", "updater", "tests"]
+files = ["api", "broadcast", "common", "logger", "mesh", "mqttbus", "processor", "radio", "sensors", "tools", "updater", "weather", "tests"]
 warn_redundant_casts = true
 warn_unused_configs = true
 pretty = true
