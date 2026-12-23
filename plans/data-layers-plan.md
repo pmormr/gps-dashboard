@@ -54,6 +54,23 @@ owns the layer system, the time model, and the new layer list.
   retention (a season of daily frames is small).
 - **L7 — Rail/waterway emphasis is deferred** (frontend.md Deferred) — likely a
   style-only overlay row once the panel exists.
+- **L8 — Temperature history keeps a year** (for now). Hourly → ~8,760
+  frames; P0 measures the per-frame size. A year-long archive is the first
+  weather data that is not rebuild-worthless unless the upstream bucket can
+  backfill it — P0 settles that, and with it whether this layer belongs in
+  the backup path.
+- **L9 — Radar retention returns to 14 days** (from the 24 h cut of
+  2026-09-01: the playhead inside Map's window gives older radar a use).
+  A registry change (`retention_days`) plus the places that say 24 h
+  (`weather.ts` presets comment, the frames route docstring, the
+  `weather-fetch.service` comment, weather-plan). Order ~8 GB at the PNG8
+  frame size (~2.7 MB × ~205 frames/day).
+- **L10 — Forecast starts with temperature**; wind/precip/snow/sky follow.
+- **L11 — Drive is a fixed preset.** No Data layers button on Drive's rail;
+  its layer set is part of the preset, and detailed looks happen on Map or
+  Trends.
+- **L12 — A GRIB decode dependency is approved** (2026-12-22); P0 picks the
+  specific package and reports it.
 
 ## Time model (locked 2026-12-22)
 
@@ -110,21 +127,6 @@ Rules ("clock" below = the playhead):
   reach (off / 24 h / 3 d / 7 d) that extends the window's right edge when a
   forecast layer is on; window presets stay the existing chips (15 m…30 d).
 
-## Open questions (ask before the phase that needs them)
-
-- **Temperature history retention** — how far back (frames are small; weeks
-  to months is plausible). Drives P4 and whether backfill matters.
-- **Radar retention** — cut 14 d → 24 h on 2026-09-01 because deep history was
-  dead weight in a radar-only scrubber. With the playhead inside Map's
-  window, older radar now has a use ("the storm I drove through last
-  week"). Revisit or keep 24 h.
-- **Forecast v1 set** — which forecast layers first (temp, wind/gust,
-  precip amount, snow amount, sky).
-- **Drive's rail** — `MAP_CHROME` keeps it short on purpose (the column
-  covers the town-compass marks). Does Drive get the Data layers button, or
-  a fixed preset edited from Map?
-- **GRIB dependency** — P0 proposes one; needs sign-off before it lands.
-
 ## Weather layers (sources checked live 2026-12-22)
 
 | Layer | Source | Notes |
@@ -167,7 +169,8 @@ no temperature.
   `/api/weather/layers` metadata (label, legend, cadence, maxAge,
   attribution), per-layer `/data` chunks, the rolling vector store (T7).
 - **P4 — Layers**, in order: rain totals → snow depth → temperature (RTMA) →
-  forecast.
+  forecast temperature (L10), then the other forecast fields. Radar's 14-day
+  retention (L9) is independent of the rest and can land any time.
 - **P5 — Docs.** Fold landed weather state into `.claude/modules/weather.md`,
   trim `weather-plan.md` (stale "2-week archive" wording, landed P0–P4 build
   log), fix frontend.md's Drive-rail line (`MAP_CHROME` gives Drive
