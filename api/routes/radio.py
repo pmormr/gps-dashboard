@@ -24,10 +24,11 @@ from api.db import get_connection
 from api.params import error, parse_limit
 from api.rigctld import Rigctld, RigctldError
 from common import proc
+from common.fix import snap_latest_fix
 from radio import freqstate, transmit
 from radio.paths import audio_dir, soundboard_dir
 from radio.ptt import keyed_tx_rts
-from radio.recorder import gps_snap, rig_snapshot
+from radio.recorder import rig_snapshot
 
 radio_bp = Blueprint('radio', __name__)
 
@@ -523,15 +524,15 @@ def do_transmit():
             else:
                 freqstate.remember_main(conn, freq, mode)  # keep the store fresh
                 freq_b = None
-            lat, lon = gps_snap(conn)
+            fix = snap_latest_fix(conn)
             tx_id = transmit.archive_and_log(
                 conn,
                 wav,
                 started=started,
                 freq_hz=freq,
                 mode=mode,
-                lat=lat,
-                lon=lon,
+                lat=fix.lat,
+                lon=fix.lon,
                 freq_b_hz=freq_b,
             )
         return jsonify({'ok': True, 'id': tx_id})

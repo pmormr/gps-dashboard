@@ -1,4 +1,4 @@
-"""Recorder pure-helper tests — naming, retention policy, capture finalize, GPS snap."""
+"""Recorder pure-helper tests — naming, retention policy, capture finalize."""
 
 from __future__ import annotations
 
@@ -13,11 +13,11 @@ from datetime import UTC, datetime
 import pytest
 
 import radio.recorder as recorder
-from api.db import init_db, now_canonical
+from api.db import init_db
 from api.rigctld import RigctldError
 from radio import freqstate
 from radio.levels import LevelKeeper
-from radio.recorder import Capture, audio_rel_path, gps_snap, prune_selection, read_block
+from radio.recorder import Capture, audio_rel_path, prune_selection, read_block
 from radio.vox import block_energy
 from radio.waveform import WAVEFORM_SUBBLOCKS
 
@@ -72,25 +72,6 @@ class TestReadBlock:
 
     def test_eof_short_read_returns_empty(self):
         assert read_block(io.BytesIO(b'\x01' * 10)) == b''
-
-
-class TestGpsSnap:
-    def test_fresh_fix(self, conn):
-        conn.execute(
-            'INSERT INTO gps_points (timestamp, lat, lon, mode) VALUES (?, ?, ?, ?)',
-            (now_canonical(), 39.7, -105.2, 3),
-        )
-        assert gps_snap(conn) == (39.7, -105.2)
-
-    def test_stale_fix_returns_none(self, conn):
-        conn.execute(
-            'INSERT INTO gps_points (timestamp, lat, lon, mode) VALUES (?, ?, ?, ?)',
-            ('2020-01-01T00:00:00.000Z', 39.7, -105.2, 3),
-        )
-        assert gps_snap(conn) == (None, None)
-
-    def test_no_points(self, conn):
-        assert gps_snap(conn) == (None, None)
 
 
 def _pending_capture(tmp_path) -> Capture:

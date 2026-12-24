@@ -57,8 +57,9 @@ from typing import IO
 
 from api.db import get_connection, init_db
 from api.rigctld import Rigctld, RigctldError
+from common.fix import snap_latest_fix
 from common.proc import run
-from common.timefmt import age_seconds, format_canonical
+from common.timefmt import format_canonical
 from radio import freqstate
 from radio.levels import LevelKeeper
 from radio.paths import audio_dir, tx_sentinel_path
@@ -107,7 +108,6 @@ AUDIO_DIR = audio_dir()
 MAX_AGE_DAYS = float(os.environ.get('GPS_RADIO_AUDIO_MAX_DAYS', '180'))
 MAX_BYTES = int(float(os.environ.get('GPS_RADIO_AUDIO_MAX_GB', '4')) * 1024**3)
 
-GPS_SNAP_MAX_AGE_SECONDS = 300
 RIGCTLD_TIMEOUT_SECONDS = 0.75
 #: Blocks between DCD polls while a capture is active (~1 s) — squelch state is
 #: sampled across the capture, not just at gate-open, so ``dcd_main`` no longer
@@ -314,26 +314,6 @@ def rig_snapshot() -> tuple[int | None, str | None, int | None]:
         return None, None, None
 
 
-def gps_snap(conn: Connection) -> tuple[float | None, float | None]:
-    """Latest raw fix as ``(lat, lon)``, or ``(None, None)`` when stale/absent.
-
-    Args:
-        conn: Open DB connection.
-    """
-    row = conn.execute(
-        'SELECT timestamp, lat, lon FROM gps_points ORDER BY id DESC LIMIT 1'
-    ).fetchone()
-    if row is None:
-        return None, None
-    if age_seconds(str(row['timestamp'])) > GPS_SNAP_MAX_AGE_SECONDS:
-        return None, None
-    lat, lon = row['lat'], row['lon']
-    return (
-        None if lat is None else float(lat),
-        None if lon is None else float(lon),
-    )
-
-
 def pin_mixer() -> None:
     """Pin the codec's capture chain — power-on defaults are max gain + AGC ON."""
     for item in MIXER_SETS.split(','):
@@ -434,7 +414,7 @@ def open_capture(conn: Connection, ring: deque[RingEntry]) -> Capture:
     else:
         freqstate.remember_main(conn, freq, mode)  # freeze this live read for later
         freq_b = None
-    lat, lon = gps_snap(conn)
+    fix = snap_latest_fix(conn)
     cap = Capture(
         part_path=AUDIO_DIR / (rel + '.part'),
         rel_path=rel,
@@ -443,8 +423,8 @@ def open_capture(conn: Connection, ring: deque[RingEntry]) -> Capture:
         mode=mode,
         dcd_main=dcd,
         freq_b_hz=freq_b,
-        lat=lat,
-        lon=lon,
+        lat=fix.lat,
+        lon=fix.lon,
     )
     for block, sq, peak, n in ring:
         cap.write(block, sq, peak, n)
