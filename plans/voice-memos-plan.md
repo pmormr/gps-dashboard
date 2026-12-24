@@ -6,8 +6,8 @@
 > review them later as pins on the Map with playback + an offline transcript.
 > **Shaped 2026-11-08** (VM1 laptop-first, VM3 BLOB, VM4 whisper.cpp confirmed).
 > **Phase 0 spiked 2026-12-23** — both unknowns answered on proxies, two
-> real-world passes left (below). **Phase 1 built the same day** — capture
-> works locally end to end; deploy + the phone pass are next, then Phase 2.
+> real-world passes left (below). **Phase 1 built + deployed the same day** —
+> the 🎙 button is live on Drive; the phone pass is next, then Phase 2.
 
 ## Context
 
@@ -171,7 +171,7 @@ Hard constraints found while shaping:
       capture across tab-background and screen-lock, and the insecure-origin
       flag on the plain-HTTP fallback.
 
-## Phase 1 — Data model + API + capture (built 2026-12-23, not yet deployed)
+## Phase 1 — Data model + API + capture (deployed 2026-12-23)
 
 - [x] **`voice_memos`** in `api/db.py` (the DDL comment is the column
       reference). `transcript_state` starts `none` and becomes `pending` when
@@ -202,7 +202,9 @@ Hard constraints found while shaping:
       `web/src/lib/memos.test.ts`; the button itself was driven end to end in
       headless Chrome with a fake microphone (record → save, retry, leave
       mid-capture, denied mic, the plain-http gate) at 360/412/1280 px.
-- [ ] `git push all main`, then the Phase 0 phone pass on the Pi.
+- [x] Deployed: the table exists on the Pi and `/api/memos` answers on the
+      https origin. No memo has been recorded there yet — the Phase 0 phone
+      pass is the first real one.
 
 ## Phase 2 — Offline transcription
 
