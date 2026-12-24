@@ -11,10 +11,11 @@ Pi, after touching ``weather/grib.py``, ``weather/lambert.py`` or
   checked against the file's own terrain: lake and sea surfaces are flat, so
   a grid shifted by even a few cells misses their known elevations. The
   temperature field is then rendered to a value-index tile pyramid, timed.
-* **ndfd** — pulls the first messages of the current NDFD temperature
-  forecast (complex packing, spatial differencing, missing values over open
-  water, boustrophedon rows) and compares each against api.weather.gov's
-  gridpoint forecast — the same grid, served independently — at five cities.
+* **ndfd** — pulls the first messages of each file of the current NDFD
+  temperature forecast (days 1–3 and days 4–7; complex packing, spatial
+  differencing, missing values over open water, boustrophedon rows) and
+  compares each against api.weather.gov's gridpoint forecast — the same
+  grid, served independently — at five cities.
 
 Usage::
 
@@ -43,9 +44,8 @@ from weather.registry import RADAR, TEMPERATURE_SCALE, ValueScale
 USER_AGENT = 'gps-dashboard grib validate (https://github.com/pmormr/gps-dashboard)'
 
 RTMA_BUCKET = 'https://noaa-rtma-pds.s3.amazonaws.com'
-NDFD_TEMP_URL = (
-    'https://tgftp.nws.noaa.gov/SL.us008001/ST.opnl/DF.gr2/DC.ndfd/AR.conus/VP.001-003/ds.temp.bin'
-)
+NDFD_BASE = 'https://tgftp.nws.noaa.gov/SL.us008001/ST.opnl/DF.gr2/DC.ndfd/AR.conus'
+NDFD_TEMP_URLS = (f'{NDFD_BASE}/VP.001-003/ds.temp.bin', f'{NDFD_BASE}/VP.004-007/ds.temp.bin')
 
 #: Terrain height packed into a palette index: 20 m steps from −200 m.
 HEIGHT_SCALE = ValueScale(unit='×20 m', offset=11, stops=((-10.0, (0, 0, 0)), (244.0, (0, 0, 0))))
@@ -217,12 +217,33 @@ def gridpoint_temperatures(client: httpx.Client, lon: float, lat: float) -> dict
 
 
 def check_ndfd(client: httpx.Client, count: int) -> bool:
-    """Validate complex packing against api.weather.gov's gridpoint forecast."""
-    print(f'NDFD  {NDFD_TEMP_URL.rsplit("/", 2)[-2]}/ds.temp.bin, first {count} message(s)')
+    """Validate every NDFD temperature file against api.weather.gov."""
+    truths = {name: gridpoint_temperatures(client, lon, lat) for name, lon, lat in CITIES}
+    ok = True
+    for url in NDFD_TEMP_URLS:
+        ok &= check_ndfd_file(client, url, count, truths)
+    return ok
+
+
+def check_ndfd_file(
+    client: httpx.Client, url: str, count: int, truths: dict[str, dict[datetime, float]]
+) -> bool:
+    """Validate complex packing against api.weather.gov's gridpoint forecast.
+
+    Args:
+        client: The HTTP client.
+        url: One NDFD temperature file.
+        count: How many of its leading messages to decode.
+        truths: Each city's gridpoint forecast, °F by hour.
+
+    Returns:
+        Whether every compared value agreed.
+    """
+    print(f'NDFD  {url.rsplit("/", 2)[-2]}/ds.temp.bin, first {count} message(s)')
     start = time.perf_counter()
     fields = [
         grib.decode_indexed(message, kelvin_to_index)
-        for message in remote_messages(client, NDFD_TEMP_URL, count)
+        for message in remote_messages(client, url, count)
     ]
     elapsed = time.perf_counter() - start
     if not fields:
@@ -237,18 +258,18 @@ def check_ndfd(client: httpx.Client, count: int) -> bool:
     )
     ok = True
     for name, lon, lat in CITIES:
-        truth = gridpoint_temperatures(client, lon, lat)
+        truth = truths[name]
         cells = []
         for field in fields:
             ours = sample(field, lon, lat) - TEMPERATURE_SCALE.offset
             theirs = truth.get(field.valid_time)
             if theirs is None:
-                cells.append(f'{field.valid_time:%HZ} {ours}°F (no ref)')
+                cells.append(f'{field.valid_time:%d %HZ} {ours}°F (no ref)')
                 continue
             good = abs(ours - theirs) <= 1.0
             ok &= good
             cells.append(
-                f'{field.valid_time:%HZ} {ours}°F vs {theirs:.1f}{"" if good else " FAIL"}'
+                f'{field.valid_time:%d %HZ} {ours}°F vs {theirs:.1f}{"" if good else " FAIL"}'
             )
         print(f'  {name:8s} ' + '  '.join(cells))
     seconds, tiles = time_pyramid(fields[0])

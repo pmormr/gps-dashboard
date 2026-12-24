@@ -144,12 +144,13 @@ def fetch_issuance(
 ) -> int:
     """Bring a forecast layer up to the latest issuance.
 
-    Looks for a new issuance at most every ``poll_every`` (a ``HEAD``), and
-    only when the file changed downloads it and rewrites every frame — keyed
-    by valid time — then drops the frames the new issuance no longer carries
-    and those whose valid time is past the layer's retention. A failed
-    attempt still counts as a check, so a persistently bad file costs one
-    download per ``poll_every``, not one per tick.
+    Looks for a new issuance at most every ``poll_every`` (a ``HEAD`` per
+    file), and only when a file changed downloads them all and rewrites every
+    frame — keyed by valid time, the first file to carry one winning — then
+    drops the frames the new issuance no longer carries and those whose valid
+    time is past the layer's retention. A failed attempt still counts as a
+    check, so a persistently bad file costs one download per ``poll_every``,
+    not one per tick.
 
     Args:
         layer: A layer on a :class:`~weather.registry.GribIssuance` source.
@@ -191,6 +192,8 @@ def fetch_issuance(
         try:
             for field in reader.fields():
                 frame_ms = round(field.valid_time.timestamp() * 1000)
+                if frame_ms in written:
+                    continue
                 archive.pack_frame(layer, frame_ms, valuetiles.pyramid_tiles(field, layer))
                 written.append(frame_ms)
                 reference_ms = round(field.reference_time.timestamp() * 1000)

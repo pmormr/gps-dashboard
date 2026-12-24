@@ -294,6 +294,8 @@ class IssuanceSource:
 
     Not a :class:`FrameDriver`: an issuance is fetched whole and yields every
     frame at once, so the capture loop is ``tools.fetch_weather.fetch_issuance``.
+    The issuance's files are read one after another, so only one is held in
+    memory at a time.
     """
 
     def __init__(
@@ -317,40 +319,48 @@ class IssuanceSource:
         self._client = client or httpx.Client(timeout=300.0, follow_redirects=True)
 
     def last_modified(self, timeout: float = 15.0) -> str:
-        """The current issuance's ``Last-Modified`` (a ``HEAD`` — no download).
+        """The current issuance's identity: every file's ``Last-Modified``.
+
+        One ``HEAD`` per file — no download. The stamps are joined in file
+        order, so a change to any file changes the answer.
 
         Raises:
             SourceError: The server did not answer (off-grid) or sent no date.
         """
-        try:
-            resp = self._client.head(self._source.url, headers=_GRIB_HEADERS, timeout=timeout)
-            resp.raise_for_status()
-        except httpx.HTTPError as exc:
-            raise SourceError(f'issuance check failed: {exc}') from exc
-        stamp = resp.headers.get('last-modified')
-        if not stamp:
-            raise SourceError('issuance has no Last-Modified')
-        return str(stamp)
+        stamps: list[str] = []
+        for url in self._source.urls:
+            try:
+                resp = self._client.head(url, headers=_GRIB_HEADERS, timeout=timeout)
+                resp.raise_for_status()
+            except httpx.HTTPError as exc:
+                raise SourceError(f'issuance check failed: {exc}') from exc
+            stamp = resp.headers.get('last-modified')
+            if not stamp:
+                raise SourceError('issuance has no Last-Modified')
+            stamps.append(str(stamp))
+        return ' | '.join(stamps)
 
     def fields(self) -> Iterator[grib.IndexedField]:
-        """Download the issuance and decode its messages one by one.
+        """Download the issuance's files in turn and decode their messages.
 
         Yields:
-            Each field, in file order (ascending valid time).
+            Each field, file by file, in file order (ascending valid time
+            within a file).
 
         Raises:
-            SourceError: The download failed or a message could not be decoded.
+            SourceError: A download failed or a message could not be decoded.
         """
-        try:
-            resp = self._client.get(self._source.url, headers=_GRIB_HEADERS)
-            resp.raise_for_status()
-        except httpx.HTTPError as exc:
-            raise SourceError(f'issuance download failed: {exc}') from exc
-        try:
-            for message in grib.iter_messages(resp.content):
-                yield grib.decode_indexed(message, self._to_index)
-        except grib.GribError as exc:
-            raise SourceError(f'decode failed: {exc}') from exc
+        for url in self._source.urls:
+            try:
+                resp = self._client.get(url, headers=_GRIB_HEADERS)
+                resp.raise_for_status()
+            except httpx.HTTPError as exc:
+                raise SourceError(f'issuance download failed: {exc}') from exc
+            try:
+                for message in grib.iter_messages(resp.content):
+                    yield grib.decode_indexed(message, self._to_index)
+            except grib.GribError as exc:
+                raise SourceError(f'decode failed: {exc}') from exc
 
     def close(self) -> None:
         """Close the connection pool."""

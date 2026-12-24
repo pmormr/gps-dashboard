@@ -17,8 +17,9 @@ import pytest
 from grib_encoder import NX, NY, REFERENCE, complex_packed, grib_message, simple_packed
 
 from tools import fetch_weather
-from weather import archive, drivers, grib
+from weather import archive, drivers, grib, valuetiles
 from weather.grib import IndexedField
+from weather.lambert import LambertProjection
 from weather.registry import RADAR, TEMP_FCST, GribIssuance
 from weather.source import SourceError
 
@@ -134,6 +135,18 @@ def test_new_issuance_replaces_drops_and_keeps_the_recent_past():
     assert before == (4, T0 + HOUR, T0 + 5 * HOUR)
 
 
+def test_a_valid_time_carried_twice_keeps_the_first():
+    """Two files of one issuance may overlap: the first listed owns the frame."""
+    reader = FakeIssuance('mod-1', _issuance((1, 280), (2, 281), (2, 290)))
+    assert fetch_weather.fetch_issuance(LAYER, source=reader, now_ms=T0) == 2
+    assert archive.existing_frames(LAYER.id) == {T0 + HOUR, T0 + 2 * HOUR}
+    grid = next(reader.fields()).grid
+    lon, lat = LambertProjection(grid).lonlat(NX // 2, NY // 2)
+    scale = LAYER.scale
+    assert scale is not None
+    assert valuetiles.value_at(LAYER, T0 + 2 * HOUR, lon, lat) == (281 - 200) - scale.offset
+
+
 def test_frames_past_retention_are_pruned():
     assert LAYER.retention == timedelta(hours=6)
     first = FakeIssuance('mod-1', _issuance((1, 280), (2, 281)))
@@ -176,16 +189,35 @@ def _reader(handler) -> drivers.IssuanceSource:
     return drivers.IssuanceSource(LAYER, LAYER.source, client=client)
 
 
-def test_reader_reads_last_modified_from_a_head():
+def _one_file_reader(handler) -> drivers.IssuanceSource:
+    """A reader over the issuance's first file alone."""
+    assert isinstance(LAYER.source, GribIssuance)
+    source = replace(LAYER.source, urls=LAYER.source.urls[:1])
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    return drivers.IssuanceSource(LAYER, source, client=client)
+
+
+def test_reader_joins_every_files_last_modified_from_heads():
     seen: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        return httpx.Response(200, headers={'last-modified': 'Wed, 23 Dec 2026 23:48:53 GMT'})
+        stamp = 'near' if 'VP.001-003' in request.url.path else 'far'
+        return httpx.Response(200, headers={'last-modified': stamp})
 
-    assert _reader(handler).last_modified() == 'Wed, 23 Dec 2026 23:48:53 GMT'
-    assert seen[0].method == 'HEAD'
+    assert _reader(handler).last_modified() == 'near | far'
+    assert [r.method for r in seen] == ['HEAD', 'HEAD']
     assert 'github.com' in seen[0].headers['User-Agent']
+
+
+def test_reader_needs_every_file_to_answer_the_check():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if 'VP.004-007' in request.url.path:
+            return httpx.Response(503)
+        return httpx.Response(200, headers={'last-modified': 'near'})
+
+    with pytest.raises(SourceError, match='check failed'):
+        _reader(handler).last_modified()
 
 
 def test_reader_last_modified_failures_are_source_errors():
@@ -197,10 +229,25 @@ def test_reader_last_modified_failures_are_source_errors():
 
 def test_reader_decodes_every_message_to_the_layer_scale():
     body = _issuance((1, 280), (3, 300))
-    fields = list(_reader(lambda request: httpx.Response(200, content=body)).fields())
+    reader = _one_file_reader(lambda request: httpx.Response(200, content=body))
+    fields = list(reader.fields())
     assert [f.forecast for f in fields] == [timedelta(hours=1), timedelta(hours=3)]
     assert set(fields[0].data) == {44 + 61}  # 280 K = 44.3 °F
     assert set(fields[1].data) == {80 + 61}  # 300 K = 80.3 °F
+
+
+def test_reader_reads_the_files_in_listed_order():
+    def handler(request: httpx.Request) -> httpx.Response:
+        near = 'VP.001-003' in request.url.path
+        body = _issuance((1, 280), (3, 281)) if near else _issuance((78, 282))
+        return httpx.Response(200, content=body)
+
+    fields = list(_reader(handler).fields())
+    assert [f.forecast for f in fields] == [
+        timedelta(hours=1),
+        timedelta(hours=3),
+        timedelta(hours=78),
+    ]
 
 
 def test_reader_wraps_download_and_decode_failures():
@@ -209,6 +256,14 @@ def test_reader_wraps_download_and_decode_failures():
     bad = grib_message(simple_packed([1] * (NX * NY), 8), bitmap=0)
     with pytest.raises(SourceError, match='decode failed'):
         list(_reader(lambda request: httpx.Response(200, content=bad)).fields())
+
+
+def test_the_forecast_layer_reads_both_ndfd_files_nearest_first():
+    assert isinstance(TEMP_FCST.source, GribIssuance)
+    assert [url.rsplit('/', 2)[-2] for url in TEMP_FCST.source.urls] == [
+        'VP.001-003',
+        'VP.004-007',
+    ]
 
 
 def test_open_issuance_and_open_driver_keep_to_their_kinds():
