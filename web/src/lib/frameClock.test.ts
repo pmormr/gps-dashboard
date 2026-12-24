@@ -10,6 +10,7 @@ import {
   firstInWindow,
   frameAt,
   mergeForecast,
+  mergedMaxAge,
   stepTarget,
   gapAt,
   leadLayer,
@@ -194,6 +195,43 @@ describe('mergeForecast', () => {
     expect(mergeForecast([], [40, 50])).toEqual({ frames: [40, 50], forecastFrom: 40 })
     expect(mergeForecast([10, 20], [10, 20])).toEqual({ frames: [10, 20], forecastFrom: null })
     expect(mergeForecast([10], [])).toEqual({ frames: [10], forecastFrom: null })
+  })
+})
+
+describe('mergedMaxAge', () => {
+  const HOUR = 60 * MIN
+  // Observed hourly with a 4 h hole, then a forecast that thins to 6-hourly.
+  const observed = [0, 1, 2, 6, 7].map((h) => h * HOUR)
+  const forecast = [8, 9, 12, 18, 24].map((h) => h * HOUR)
+  const merged = mergeForecast(observed, forecast)
+  const maxAge = mergedMaxAge(110 * MIN, 370 * MIN, merged.forecastFrom)
+
+  it('ages an observed frame by the observed archive, so its hole is a gap', () => {
+    expect(resolveFrame(merged.frames, 3 * HOUR, maxAge)).toBe(2 * HOUR)
+    expect(resolveFrame(merged.frames, 5 * HOUR, maxAge)).toBeNull()
+    // The row-wide max age this replaces drew the stale frame here.
+    expect(resolveFrame(merged.frames, 5 * HOUR, 370 * MIN)).toBe(2 * HOUR)
+  })
+
+  it('ages a forecast frame by the forecast archive, so its sparse end is covered', () => {
+    expect(resolveFrame(merged.frames, 17 * HOUR, maxAge)).toBe(12 * HOUR)
+    expect(resolveFrame(merged.frames, 23 * HOUR, maxAge)).toBe(18 * HOUR)
+  })
+
+  it('reports the observed hole and nothing across the forecast', () => {
+    const window = { from: 0, to: 24 * HOUR }
+    expect(coverageGaps(merged.frames, window, maxAge)).toEqual([
+      { from: 2 * HOUR + 110 * MIN, to: 6 * HOUR },
+    ])
+    expect(gapAt(merged.frames, window, maxAge, 5 * HOUR)).toEqual({
+      from: 2 * HOUR + 110 * MIN,
+      to: 6 * HOUR,
+    })
+    expect(gapAt(merged.frames, window, maxAge, 20 * HOUR)).toBeNull()
+  })
+
+  it('is the observed max age for a row with no forecast frames', () => {
+    expect(mergedMaxAge(110 * MIN, 370 * MIN, null)).toBe(110 * MIN)
   })
 })
 

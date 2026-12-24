@@ -15,6 +15,8 @@ import {
   coverageGaps,
   frameAt,
   gapAt,
+  type MaxAge,
+  mergedMaxAge,
   nextPlayInstant,
   type Span,
   stepTarget,
@@ -37,8 +39,9 @@ const WEATHER_WINDOW_MS = 6 * 60 * 60 * 1000
 
 /**
  * A frame layer's clock: its archive's served one, widened by its forecast
- * archive's when it has one (the finer cadence steps the playhead; the longer
- * max age keeps the sparser far end of a forecast from reading as gaps).
+ * archive's when it has one. The finer cadence steps the playhead; the longer
+ * max age bounds a step and how far back the frame index reaches. Which frame
+ * is true at an instant is decided per frame — see `TimeAxis.maxAgeOf`.
  * Undefined until the served registry has loaded.
  */
 export function layerClock(def: LayerDef): LayerClock | undefined {
@@ -183,32 +186,49 @@ export class TimeAxis {
     })
   }
 
+  /**
+   * How long each of a layer's frames stays true. A row merged from two
+   * archives answers per frame — an observed frame by the observed archive's
+   * max age, a forecast frame by the forecast's — so a hole in what was
+   * observed reads as a gap however sparse the forecast's far end is.
+   * Undefined until the served registry has loaded.
+   */
+  private maxAgeOf(layer: LayerDef): MaxAge | undefined {
+    const own = layerMeta.clockOf(layers.archiveOf(layer.id))
+    if (!own) return undefined
+    const ahead = layer.forecast ? layerMeta.clockOf(layer.forecast) : undefined
+    if (!ahead) return own.maxAgeMs
+    return mergedMaxAge(own.maxAgeMs, ahead.maxAgeMs, this.forecastStart(layer.id))
+  }
+
   /** The frame a layer draws now (T1; live shows the newest regardless of age — T2). */
   frameFor(layer: LayerDef): number | null {
     const frames = this.frames[layer.id]
-    const clock = layerClock(layer)
-    if (!frames || !clock) return null
-    return frameAt(frames, this.instant, clock.maxAgeMs, this.live)
+    const maxAge = this.maxAgeOf(layer)
+    if (!frames || maxAge === undefined) return null
+    return frameAt(frames, this.instant, maxAge, this.live)
   }
 
   /** What a layer is doing at the playhead — loading, failed, a frame, or a gap. */
   statusOf(layer: LayerDef): FrameStatus {
     const frames = this.frames[layer.id]
-    const clock = layerClock(layer)
-    if (this.failed[layer.id] || (!clock && layerMeta.failed)) return { kind: 'failed' }
-    if (!frames || !clock) return { kind: 'loading' }
+    const maxAge = this.maxAgeOf(layer)
+    if (this.failed[layer.id] || (maxAge === undefined && layerMeta.failed)) {
+      return { kind: 'failed' }
+    }
+    if (!frames || maxAge === undefined) return { kind: 'loading' }
     if (!frames.length) return { kind: 'empty' }
     const frame = this.frameFor(layer)
     if (frame != null) return { kind: 'shown', frame }
-    return { kind: 'gap', gap: gapAt(frames, this.window, clock.maxAgeMs, this.instant) }
+    return { kind: 'gap', gap: gapAt(frames, this.window, maxAge, this.instant) }
   }
 
   /** A layer's coverage holes across the window, for its scrubber lane. */
   gapsOf(layer: LayerDef): Span[] {
     const frames = this.frames[layer.id]
-    const clock = layerClock(layer)
-    if (!frames || !clock) return []
-    return coverageGaps(frames, this.window, clock.maxAgeMs)
+    const maxAge = this.maxAgeOf(layer)
+    if (!frames || maxAge === undefined) return []
+    return coverageGaps(frames, this.window, maxAge)
   }
 
   /** Step the playhead one lead-layer frame; a no-op at the window's edge. */

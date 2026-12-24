@@ -20,6 +20,14 @@ export interface ClockLayer {
   maxAgeMs: number
 }
 
+/** How long a frame stays true: one span for every frame, or a span per frame. */
+export type MaxAge = number | ((frame: number) => number)
+
+/** The max age that applies to one frame. */
+function ageOf(maxAge: MaxAge, frame: number): number {
+  return typeof maxAge === 'number' ? maxAge : maxAge(frame)
+}
+
 /** A closed time interval. */
 export interface Span {
   from: number
@@ -40,18 +48,18 @@ function floorIndex(frames: readonly number[], t: number): number {
 
 /**
  * The frame answering "what was true at `t`": the newest frame at or before
- * `t`, provided `t` is within `maxAgeMs` of it. Strict by design — a hole in
- * the data resolves to nothing rather than a stale frame.
+ * `t`, provided `t` is within that frame's max age of it. Strict by design —
+ * a hole in the data resolves to nothing rather than a stale frame.
  *
  * @param frames Frame instants, ascending.
  * @param t The playhead instant.
- * @param maxAgeMs How long a frame stays true.
+ * @param maxAge How long a frame stays true.
  * @returns The frame instant, or null inside a gap (or before the first frame).
  */
-export function resolveFrame(frames: readonly number[], t: number, maxAgeMs: number): number | null {
+export function resolveFrame(frames: readonly number[], t: number, maxAge: MaxAge): number | null {
   const i = floorIndex(frames, t)
   if (i < 0) return null
-  return t - frames[i] <= maxAgeMs ? frames[i] : null
+  return t - frames[i] <= ageOf(maxAge, frames[i]) ? frames[i] : null
 }
 
 /**
@@ -75,17 +83,17 @@ export function newestFrame(frames: readonly number[], now: number): number | nu
  *
  * @param frames Frame instants, ascending.
  * @param t The playhead instant (now, while live).
- * @param maxAgeMs How long a frame stays true.
+ * @param maxAge How long a frame stays true.
  * @param live Whether the window follows now with the playhead parked at it.
  * @returns The frame instant to show, or null for nothing.
  */
 export function frameAt(
   frames: readonly number[],
   t: number,
-  maxAgeMs: number,
+  maxAge: MaxAge,
   live: boolean,
 ): number | null {
-  return live ? newestFrame(frames, t) : resolveFrame(frames, t, maxAgeMs)
+  return live ? newestFrame(frames, t) : resolveFrame(frames, t, maxAge)
 }
 
 /** An observed frame list continued by a forecast's. */
@@ -111,6 +119,28 @@ export function mergeForecast(
   const newest = observed.length ? observed[observed.length - 1] : -Infinity
   const ahead = forecast.filter((f) => f > newest)
   return { frames: [...observed, ...ahead], forecastFrom: ahead.length ? ahead[0] : null }
+}
+
+/**
+ * The max age of a row merged from two archives: each frame keeps the max age
+ * of the archive it came from. One span for the whole row would have to be
+ * the longer of the two (a forecast's far end is sparse), and a hole in the
+ * observed frames shorter than that would draw a stale frame instead of
+ * reading as a gap.
+ *
+ * @param observedMs The observed archive's max age.
+ * @param forecastMs The forecast archive's max age.
+ * @param forecastFrom The first forecast frame's instant, or null when the
+ *   row has none.
+ * @returns The row's max age, per frame.
+ */
+export function mergedMaxAge(
+  observedMs: number,
+  forecastMs: number,
+  forecastFrom: number | null,
+): MaxAge {
+  if (forecastFrom == null) return observedMs
+  return (frame) => (frame >= forecastFrom ? forecastMs : observedMs)
 }
 
 /**
@@ -247,18 +277,18 @@ export function nextPlayInstant(
  *
  * @param frames Frame instants, ascending.
  * @param window The selection window.
- * @param maxAgeMs How long a frame stays true.
+ * @param maxAge How long a frame stays true.
  * @param t The playhead instant.
  * @returns The gap containing `t`, or null when a frame covers it.
  */
 export function gapAt(
   frames: readonly number[],
   window: Span,
-  maxAgeMs: number,
+  maxAge: MaxAge,
   t: number,
 ): Span | null {
-  if (resolveFrame(frames, t, maxAgeMs) != null) return null
-  return coverageGaps(frames, window, maxAgeMs).find((g) => t >= g.from && t <= g.to) ?? null
+  if (resolveFrame(frames, t, maxAge) != null) return null
+  return coverageGaps(frames, window, maxAge).find((g) => t >= g.from && t <= g.to) ?? null
 }
 
 /**
@@ -268,10 +298,10 @@ export function gapAt(
  *
  * @param frames Frame instants, ascending.
  * @param window The selection window.
- * @param maxAgeMs How long a frame stays true.
+ * @param maxAge How long a frame stays true.
  * @returns The uncovered spans, ascending; empty when the window is covered.
  */
-export function coverageGaps(frames: readonly number[], window: Span, maxAgeMs: number): Span[] {
+export function coverageGaps(frames: readonly number[], window: Span, maxAge: MaxAge): Span[] {
   const gaps: Span[] = []
   let cursor = window.from
   // Start from the frame that may already be covering the window's left edge.
@@ -279,7 +309,7 @@ export function coverageGaps(frames: readonly number[], window: Span, maxAgeMs: 
     const frame = frames[i]
     if (frame > window.to) break
     if (frame > cursor) gaps.push({ from: cursor, to: frame })
-    cursor = Math.max(cursor, Math.min(frame + maxAgeMs, window.to))
+    cursor = Math.max(cursor, Math.min(frame + ageOf(maxAge, frame), window.to))
   }
   if (cursor < window.to) gaps.push({ from: cursor, to: window.to })
   return gaps
