@@ -1,11 +1,8 @@
 # Data layers plan — one layer system, one panel, one time window + playhead
 
-**Status:** P0–P3 **deployed 2026-12-23** (main `53cfa70c`, both remotes);
-**P4 in progress** — rain totals, snow depth and observed temperature
-(P4.1–P4.5) **deployed 2026-12-23** (main `d0f7b0b5`; the Pi is backfilling
-a month of temperature); forecast temperature (P4.6) **built, committed, not
-yet pushed**. Left in P4: the 7-day forecast file and the other forecast
-fields; then P5. See *Where we are* and *P4 breakdown*.
+**Status:** P0–P3 and P4.1–P4.6 **deployed 2026-12-23** (main `e0ee05b0`
+plus a docs-only handoff commit, both remotes). Left: the rest of P4 (the
+7-day forecast file, the other forecast fields) and P5. See *Where we are*.
 Unifies every map overlay (GPS track, phone, drone,
 places, radar, warnings, new weather layers) behind one frontend registry and
 one **Data layers** panel — the move the shared map engine made for maps — and
@@ -58,21 +55,35 @@ in Safari (P0 c and the P1/P2 on-device checks are still open); the Pi-side
 timing of the GRIB path (P0 measured 2.4 s/frame with the spike code —
 re-measure with `grib_validate` on the Pi).
 
-**Next — P4 layers**, each a source spec + driver + registry entry + a
-frontend registry row (`time: 'frame'`): rain totals (ImageServer-catalog,
-frame key = `idp_filedate`; T5's period picker) → snow depth
-(MapServer-export) → RTMA temperature (GRIB fetch driver: `.idx` byte range,
-enumerable hourly keys, backfill) → forecast temperature (whole-file fetch
-gated on `Last-Modified`, the latest-issuance retention policy, T9's
-forecast reach). Open design for P4:
-- **Backfill vs the due-gate.** `archive.is_due` skips a layer whose newest
-  frame is current, which also blocks refilling an off-grid hole. An
-  enumerable source (RTMA) needs "due *or* has holes inside retention".
-- **Z-order between decks** and a **legend ramp for value tiles** (the
-  metadata route already serves `scale`; radar's `legend` is empty — the
-  ImageServer's own swatches were never captured).
-- **Tap-for-value** (Flagged) lands with temperature.
-- New hosts use the repo-URL User-Agent (Flagged).
+**Layers live on the Pi (P4.1–P4.6):** `snow`, `rain_1h` / `rain_24h` /
+`rain_72h`, `temp` (observed, backfilling its month at 6 frames per 5-minute
+tick — started 2026-12-23 ~23:55Z, ~10 h), `temp_fcst` (the latest 3-day NDFD
+issuance, checked every 3 h). Per-layer detail is in *P4 breakdown*.
+
+**Watching the capture:** `/data` (Diagnostics → Data) has a row per archive
+with its frame count and span; on the Pi,
+`journalctl -u weather-fetch -n 40 --no-pager` shows each tick's
+`[temp] upstream=… on-disk=… missing=…` line, and
+`ls /mnt/nvme/cache/weather/temp | wc -l` counts frames (a full month is
+~719). `GET /api/weather/layers` carries the same counts.
+
+**Next session — what is left:**
+- **P4, remaining:** the days 4–7 forecast file (`VP.004-007/ds.temp.bin`,
+  16 MB — a second `GribIssuance` whose frames join `temp_fcst`'s, plus a
+  7 d reach chip), then the other forecast fields (wind / gust, PoP, QPF,
+  snow amount, sky — each needs a `ValueScale` and a conversion; L10).
+- **Measured on the Pi (2026-12-23):** an observed temperature frame costs
+  ~2 s of CPU; the first forecast issuance wrote its 48 frames (44 MB) in
+  ~1 min 55 s of CPU, every 3 h at most.
+- **Open checks:** nothing has been looked at on a phone or in Safari (P0 c,
+  and every P1–P4 on-device check); an hour roll-over for the rain layers'
+  "replaced during capture" refusal; a second forecast issuance replacing
+  the first (superseded-frame cleanup is unit-tested only).
+- **Known rough edges:** a seam crossing (last observed → first forecast
+  frame) that was not primed can blank for a moment; the newest RTMA cycle
+  logs `FAILED: cycle not published` on ticks where it is late; live vs
+  scrubbed warning counts differ (zone-only alerts counted live only);
+  radar has no legend (its service exposes no class legend).
 
 **Then P5** (fold landed state into a `weather.md` module, trim
 `weather-plan.md` — it still describes the pre-P3 `RasterLayer` and a
@@ -495,7 +506,7 @@ Items:
   walk before building.
 - **P4.7 — Tests, docs, build, deploy** per layer.
 
-**P4.6 as built (2026-12-23):** `GribIssuance` + `IssuanceSource` +
+**P4.6 as built (2026-12-23, deployed):** `GribIssuance` + `IssuanceSource` +
 `fetch_weather.fetch_issuance` (HEAD every 3 h; download only on a changed
 `Last-Modified`; every frame rewritten by valid time; stale future frames
 dropped; frames kept 6 h past valid; a failed attempt still counts as a
@@ -511,8 +522,7 @@ archive; the reach chips resize the window. Departures / limits: with reach
 Off the newest forecast frames up to now still continue the observed ones
 (the 1–2 h the analysis lags); a seam crossing that was not primed can blank
 for a moment; radar and the other non-forecast layers read "no forecast"
-past now; the Pi-side cost of an issuance is unmeasured (P0 estimated ~70 s
-of decode).
+past now.
 
 **P4.6 calls (user, 2026-12-23):** poll for a new issuance **every 3 hours**
 (one issuance is a 49 MB file — ~390 MB/day); ship the **3-day** file first,
