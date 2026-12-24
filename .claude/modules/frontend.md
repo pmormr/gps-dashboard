@@ -203,7 +203,7 @@ all chrome is idiomatic Svelte, with stores as the seam (UI intent → engine fa
   (`stepTarget` — radar ends at now, a forecast does not), looping the window.
   **The window can reach past now:** while the selection is live and the view has a
   forecast-bearing layer on, `axis.window` extends right by `layers.forecastReachMs`
-  (the row's Off / 24 h / 3 d chips). The selection itself is untouched (the track,
+  (the row's Off / 24 h / 3 d / 7 d chips). The selection itself is untouched (the track,
   Trends and the density strip still end at now), the parked playhead sits at *now*,
   not at the window's end, and the live frame is the newest at or before now.
   On Map the hover ghost dot also marks a scrubbed playhead on the trail.
@@ -254,14 +254,56 @@ all chrome is idiomatic Svelte, with stores as the seam (UI intent → engine fa
     once and `alertsAt` filters it per playhead instant — no request per tick, and
     the map source is rewritten only when the active set changes (`alertSetKey`).
     Both loaders share one supersede token.
-  - The deck's swap/warm/lookahead rules and their history live in
-    `plans/weather-plan.md` (the `isSourceLoaded` and delayed-warm traps).
+  - **Deck swap rules** (`map.ts`; each one was a shipped regression first).
+    Frame selection is `raster-opacity` between a shown and a target frame: a warm
+    target swaps at once, a cold one goes visible and swaps when its tiles land,
+    so scrubbing into unloaded archive holds the last frame instead of blanking.
+    - **Never gate on `map.isSourceLoaded()`** — it reads false indefinitely for
+      these raster sources and wedges the swap. Residency is our own count of
+      in-flight `pmtiles://` reads per frame; the target draining to 0 completes
+      the swap, with map `idle` and a 2500 ms ceiling as backstops only.
+    - **Under playback any delayed or whole-deck warm starves** — ticks land
+      inside every delay window, and a 48-layer burst queues hundreds of tiles
+      ahead of the frame the loop needs next on a slow link. While playing, only
+      the next 4 frames are primed (`PLAYBACK_LOOKAHEAD`) and passed frames stay
+      visible; the whole-deck warm runs only when paused, on `idle` with no delay.
+    - **Camera moves cool the deck**: non-shown frames go `visibility:none` on
+      `movestart` and re-warm on `idle`, so a pan fetches one frame's tiles, not
+      the neighborhood's.
+    - Neighborhood recentering is *throttled* (150 ms), not debounced — a
+      debounce never fires during playback or a drag.
+    - First paint of a weather view takes ~5–10 s over HaLow: page-load link
+      saturation, not a deck fault.
   - **Short range reads** — the browser HTTP cache can replay a range read that was
     aborted mid-download: full `Content-Length`, truncated body (~1 read in 400
     during playback, since every swap and camera move aborts reads). It surfaced as
     `InvalidStateError: The source image could not be decoded` and a blank tile.
     `CheckedFetchSource` (`map.ts`) refetches a short body once with `cache:
     'reload'`; every pmtiles archive opens through it.
+- **Layer-system + time-model decisions** — code anchors to these numbers
+  (the weather tier's own L-numbers are in `weather.md`).
+  - **L1** — one registry, *per-view* enabled sets and cameras.
+  - **L2** — Weather is a preset tab over the same engine and panel, not a
+    separate view; weather layers are offered on Map too.
+  - **L3** — no cap on animated rasters: heavy selections load slowly, never
+    skip (the playback clock holds on every deck).
+  - **L4** — one deck per layer archive, all sharing the swap machinery.
+  - **L11** — Drive is passive on Map's set: no Data layers button, no set of
+    its own.
+  - **T1** — every frame layer exposes sorted frame instants, a cadence and a
+    `maxAge`; a frame resolves as the newest ≤ t within `maxAge`. Forecast
+    frames resolve by valid time.
+  - **T2** — gaps are gaps and say so: *loading*, *none captured* and *failed*
+    read differently. Live is the one exception — newest frame regardless of
+    age, with an age label (off-grid, stale-but-labelled beats blank).
+  - **T3** — observed + forecast are one layer where both exist, on one ramp.
+  - **T4** — stepping follows the finest-cadence enabled layer; the rest follow
+    by resolving.
+  - **T5** — an accumulation period is a layer option, not the clock.
+  - **T6** — the playhead lives in the TimeDock; Drive has none (pinned live).
+  - **T7** — warnings follow the playhead through the alert history.
+  - **T8** — the window is per view: Map + Trends share one, Weather has its own.
+  - **T9** — a live window may end after now, by the forecast reach.
 - **Right icon rail** (shell-owned — `MapChrome.svelte`, see **Map chrome** above) —
   replaces the old floating-panel stack: 🗂 **Data
   layers** (`DataLayers.svelte`, rendered from the layer registry: one row per layer
@@ -592,7 +634,7 @@ crawl / 13 highway, ×1.4 labels as of the 2026-07-09 retune).
   the dock on more views (shell-level).
 - **Data-layers continuation** — trail color-by (speed/elevation/
   sensor channel), sensor overlays on the map. Built onto the layer registry + the
-  `timestrip.ts` density lane; the active plan is `plans/data-layers-plan.md`.
+  `timestrip.ts` density lane. New weather layers: `weather.md` *Roadmap*.
 - **Rail + waterway basemap emphasis** (noted 2026-12-22, unscoped) — a basemap variant
   or toggleable overlay that foregrounds railroads and rivers/waterways. Probably
   style-only over the existing vector archive (the Protomaps schema carries rail in
