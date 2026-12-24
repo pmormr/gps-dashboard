@@ -41,6 +41,7 @@ SQLite (`gps_history.db`); all schemas live in `api/db.py`. Every `timestamp` is
 
 - `gps_points` — raw append-only stream, written only by the logger; per-fix accuracy/quality columns feed the denoise processor.
 - `annotations` — user-curated bookmarks/ranges; pure metadata, no foreign keys (`end_time` NULL = point-in-time bookmark, non-NULL = time range against `gps_points`).
+- `voice_memos` — spoken notes stamped with the van's position; user-authored and not rebuildable, so the audio is a BLOB in this DB (it rides the backup). Never `SELECT *` it (`plans/voice-memos-plan.md`).
 
 Every other tier is **derived and fully rebuildable** from raw data or an external source; each is documented in its module:
 

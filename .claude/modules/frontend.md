@@ -495,6 +495,10 @@ crawl / 13 highway, ×1.4 labels as of the 2026-07-09 retune).
   great-circle distance + a course-relative `▲` (absolute cardinal when parked —
   no course); tap clears (no confirm — recoverable). No rotation CSS transition:
   rel wraps 359→1 exactly at dead-ahead and would spin the long way.
+- **Voice memo button** — a floating 🎙 on the HUD's top-right corner; the recorder is
+  `stores/memo.svelte.ts` (a singleton, so an upload outlives the view), the rules are
+  pure in `lib/memos.ts`. Capture needs a secure context — dimmed on the plain-http
+  fallback. Still plan-tracked: `plans/voice-memos-plan.md`.
 - **Label scaling** — `MapView.setLabelScale(LABEL_SCALE)` on enter, `1` on leave:
   multiplies every vector symbol layer's `text-size` by scaling expression
   *outputs* (a zoom `interpolate` can't be wrapped in `['*',…]`), restoring

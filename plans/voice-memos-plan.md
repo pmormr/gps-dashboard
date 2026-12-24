@@ -6,7 +6,8 @@
 > review them later as pins on the Map with playback + an offline transcript.
 > **Shaped 2026-11-08** (VM1 laptop-first, VM3 BLOB, VM4 whisper.cpp confirmed).
 > **Phase 0 spiked 2026-12-23** — both unknowns answered on proxies, two
-> real-world passes left (below). No code yet; Phase 1 is next.
+> real-world passes left (below). **Phase 1 built the same day** — capture
+> works locally end to end; deploy + the phone pass are next, then Phase 2.
 
 ## Context
 
@@ -170,36 +171,38 @@ Hard constraints found while shaping:
       capture across tab-background and screen-lock, and the insecure-origin
       flag on the plain-HTTP fallback.
 
-## Phase 1 — Data model + API + capture (the feature)
+## Phase 1 — Data model + API + capture (built 2026-12-23, not yet deployed)
 
-- [ ] `api/db.py`: `voice_memos` (`id`, `timestamp` ms-UTC canonical, `lat`,
-      `lon`, `heading`, `speed` — the snap carries `track`/`speed` too, cheap
-      and disambiguates "over there" later — `source`, `duration_s`, `mime`,
-      `audio` BLOB, `waveform` TEXT (JSON envelope, VM9), `transcript`,
-      `transcript_state` pending|done|failed|none, `transcript_model`, `title`,
-      `notes`, `created_at`). Index on `timestamp`. `duration_s` is the client's
-      elapsed time until the worker overwrites it with the decoded length.
-- [ ] `GET /api/memos` never selects `audio` — list rows carry metadata +
-      `waveform`; the BLOB leaves only through `GET /<id>/audio`.
-- [ ] `common/` (or `api/`) helper: lift `gps_snap` out of `radio/recorder.py`
-      into a shared stale-gated latest-fix snap so radio + memos use one. It
-      returns only `(lat, lon)` today and has two callers (the recorder and
-      `api/routes/radio.py`); the shared one also carries `track`/`speed`, so
-      this is a widening — keep both radio call sites and their tests green.
-- [ ] `api/routes/memos.py`: `POST /api/memos` (snap + create) ·
-      `PUT /<id>/audio` (size-capped, MIME-allowlisted) · `GET /api/memos`
-      (time window, same params idiom as `/api/points`) · `GET /<id>/audio`
-      (Range-capable, from BLOB) · `PATCH /<id>` (title/notes/transcript edit) ·
-      `DELETE /<id>`.
-- [ ] Drive: a **🎙 memo button** in the HUD cluster (beside ⌖ Recenter) —
-      recording state, elapsed, 60 s cap, toast on save/failure; the blob is
-      kept in memory and the PUT retried on failure. `lib/memos.ts` owns the
-      recorder + API; capture gated to secure contexts with a clear "needs
-      https" state on the plain-HTTP fallback.
-- [ ] Tests: route tests via the Flask client (`tests/conftest.py` temp DB):
-      create snaps the latest fix, stale fix → null lat/lon, upload caps/MIME,
-      Range playback, delete. Pure tests for the state machine + MIME checks.
-- [ ] Build + commit `static/dist/`; `git push all main`.
+- [x] **`voice_memos`** in `api/db.py` (the DDL comment is the column
+      reference). `transcript_state` starts `none` and becomes `pending` when
+      audio lands, so memos recorded before Phase 2 exists are already queued
+      for it.
+- [x] **`common/fix.py::snap_latest_fix`** → `FixSnap(lat, lon, heading,
+      speed)`, stale-gated; replaces the recorder's `gps_snap` at both radio
+      call sites.
+- [x] **`api/routes/memos.py`**: `POST /api/memos` · `PUT /<id>/audio`
+      (container allowlist, 8 MB cap, `?duration_s=`, repeatable) ·
+      `GET /api/memos` (newest first; optional inclusive `start`/`end`,
+      `limit`, `before_id` keyset, `total` — one read for the map layer and the
+      drawer list) · `GET /<id>` · `GET /<id>/audio` (Range) · `PATCH /<id>`
+      (`title`/`notes`/`transcript`) · `DELETE /<id>`. No read selects the BLOB
+      but the audio route. A hand-edited transcript is stored `done` /
+      `transcript_model = 'manual'` — **the Phase 2 worker must skip it**; a
+      fresh audio upload re-queues it.
+- [x] **Drive button**: a floating 🎙 on the HUD's top-right corner — the HUD
+      row itself has no width left on a phone — with its outcome line beside
+      it. `stores/memo.svelte.ts` is the recorder (a singleton: leaving Drive
+      stops and saves, an upload in flight carries on); `lib/memos.ts` holds
+      the pure rules; the fetchers sit in `lib/api.ts` with the rest. The row
+      is created at the press in parallel with `getUserMedia`, so a slow
+      permission prompt cannot move the pin; a mic that never opens deletes
+      the row. Upload retries 1 s → 30 s backoff on network/5xx, gives up on a
+      4xx. The town ring treats the button as an obstacle.
+- [x] Tests: `tests/test_memos_api.py`, `tests/test_fix.py`,
+      `web/src/lib/memos.test.ts`; the button itself was driven end to end in
+      headless Chrome with a fake microphone (record → save, retry, leave
+      mid-capture, denied mic, the plain-http gate) at 360/412/1280 px.
+- [ ] `git push all main`, then the Phase 0 phone pass on the Pi.
 
 ## Phase 2 — Offline transcription
 
@@ -263,9 +266,11 @@ Hard constraints found while shaping:
   burst of memos on a hot day is the case to watch if it is ever chosen.
 - **Memo while parked at 1 Hz / no fix** — snap returns null lat/lon when
   stale; the row still records time, and the UI should say "no position".
-- **Mic button on desktop vs phone** — one button, same place (beside
-  ⌖ Recenter); the laptop is the first user of it, so size it for a trackpad
-  tap *and* a thumb.
+- **A reload loses an unsent recording** — the blob lives in memory only. If
+  the van's WiFi proves flaky enough to matter, park it in IndexedDB.
+- **Pre-existing, found while fitting the button**: with a destination set,
+  the HUD row overflows below ~412 px and the fullscreen button slides off
+  the right edge.
 - **Multiple phones** — any device on the LAN can record (no auth, trusted LAN);
   `source` could carry a device label later.
 
