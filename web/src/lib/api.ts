@@ -981,6 +981,85 @@ export function deleteAnnotation(id: number): Promise<void> {
   return sendJSON<void>(`/api/annotations/${id}`, 'DELETE')
 }
 
+/** A failed request that got an HTTP answer; `status` says which kind. */
+export class HttpError extends Error {
+  /** The response's HTTP status. */
+  readonly status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'HttpError'
+    this.status = status
+  }
+}
+
+/** Where a memo's transcript stands: no audio yet, queued, written, or given up on. */
+export type MemoTranscriptState = 'none' | 'pending' | 'done' | 'failed'
+
+/** A voice memo's metadata row; the recording itself is fetched by id. */
+export interface Memo {
+  id: number
+  /** When capture started — server clock, canonical ms-UTC. */
+  timestamp: string
+  /** The van's position at that instant; null when there was no fresh fix. */
+  lat: number | null
+  lon: number | null
+  /** Course over ground, degrees true. */
+  heading: number | null
+  /** Ground speed, m/s. */
+  speed: number | null
+  /** The capture device's label (`browser`, later `pi`). */
+  source: string
+  duration_s: number | null
+  mime: string | null
+  /** 0..255 bar heights, the radio log's envelope; null until derived. */
+  waveform: number[] | null
+  transcript: string | null
+  transcript_state: MemoTranscriptState
+  transcript_model: string | null
+  title: string
+  notes: string
+  created_at: string
+  has_audio: boolean
+}
+
+/**
+ * Create a memo at the van's current position and the server's current time.
+ * Call it the moment capture starts — the row is the *where* and *when*; the
+ * audio follows through {@link putMemoAudio}.
+ */
+export function createMemo(): Promise<Memo> {
+  return sendJSON<Memo>('/api/memos', 'POST')
+}
+
+/**
+ * Attach a memo's recording. Safe to repeat.
+ *
+ * Args:
+ *   id: The memo created by {@link createMemo}.
+ *   audio: The recorder's output; its `type` is sent as the content type.
+ *   durationS: Capture length in seconds as the client measured it.
+ *
+ * Throws:
+ *   HttpError when the server answers with a failure status; the fetch's own
+ *   error when no answer arrives.
+ */
+export async function putMemoAudio(id: number, audio: Blob, durationS: number): Promise<Memo> {
+  const resp = await fetch(`/api/memos/${id}/audio?${qs({ duration_s: durationS.toFixed(2) })}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': audio.type },
+    body: audio,
+  })
+  const data = (await resp.json().catch(() => ({}))) as Memo & { error?: string }
+  if (!resp.ok) throw new HttpError(data.error ?? `HTTP ${resp.status}`, resp.status)
+  return data
+}
+
+/** Delete a memo and its audio. */
+export function deleteMemo(id: number): Promise<void> {
+  return sendJSON<void>(`/api/memos/${id}`, 'DELETE')
+}
+
 /** Per-window drive summary (derived OBD fuel ÷ GPS-track distance + speed/time). */
 export interface ObdEconomy {
   mpg: number | null

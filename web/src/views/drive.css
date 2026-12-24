@@ -85,6 +85,118 @@
   box-shadow: 0 0 0 1px var(--accent);
 }
 
+/* Voice memo button: floats on the HUD's top-right corner with its outcome
+   line beside it. A thumb-sized round button at rest; while recording it
+   widens into a red stop target that carries the elapsed time. */
+.drive-memo-dock {
+  position: absolute;
+  right: 12px;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+  pointer-events: none;
+}
+
+.drive-memo {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 56px;
+  min-width: 56px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font: inherit;
+  font-size: 24px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  pointer-events: auto;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+
+.drive-memo:active {
+  transform: scale(0.97);
+}
+
+.drive-memo--rec {
+  min-width: 112px;
+  background: rgba(185, 28, 28, 0.94);
+  border-color: #f87171;
+  color: #fff;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+/* Capture is impossible here (plain http, or no recorder): still tappable,
+   and the tap says why. */
+.drive-memo--off {
+  opacity: 0.5;
+}
+
+.drive-memo:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.drive-memo-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  animation: drive-memo-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes drive-memo-pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+/* A recording still on its way to the server. */
+.drive-memo-up {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+}
+
+/* Memo outcome line: the status chip's glass; wraps on a narrow phone. */
+.drive-memo-note {
+  min-width: 0;
+  padding: 8px 14px;
+  border-radius: 16px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  text-align: center;
+  backdrop-filter: blur(6px);
+}
+
+.drive-memo-note--bad {
+  border-color: #ef4444;
+  color: #fca5a5;
+}
+
 .drive-obd {
   display: flex;
   align-items: center;

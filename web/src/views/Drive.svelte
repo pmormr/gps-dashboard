@@ -37,11 +37,13 @@
     statCells,
   } from '../lib/townStats'
   import { cardinal, type Crumb, extendCrumbs } from '../lib/live'
+  import { fmtElapsed, MEMO_MAX_MS, supportMessage } from '../lib/memos'
   import { elevationRecords } from '../lib/records'
   import type { MapView as MapViewType } from '../lib/map'
   import { destination } from '../lib/stores/destination.svelte'
   import { drive } from '../lib/stores/drive.svelte'
   import { live } from '../lib/stores/live.svelte'
+  import { memo } from '../lib/stores/memo.svelte'
   import {
     acquireWakeLock,
     releaseWakeLock,
@@ -96,11 +98,31 @@
   /** The compass mini-map's rendered size — the town ring keeps its labels off it. */
   let miniSize = $state(0)
   const MINI_OFFSET_PX = 12
-  const ringObstacles = $derived(
-    miniSize > 0
+  // The behind-compass strip and the memo button sit on the HUD's top edge,
+  // whose height varies with the engine-gated OBD row — measured, not assumed.
+  let hudHeight = $state(0)
+  /** The map region and the memo button, measured — the button is ring chrome too. */
+  let regionWidth = $state(0)
+  let regionHeight = $state(0)
+  let memoWidth = $state(0)
+  let memoHeight = $state(0)
+  const MEMO_OFFSET_PX = 12
+  /** Fixed chrome over the ring, in the ring frame's coordinates (the region above the HUD). */
+  const ringObstacles = $derived([
+    ...(miniSize > 0
       ? [{ x: MINI_OFFSET_PX, y: MINI_OFFSET_PX, width: miniSize, height: miniSize }]
-      : [],
-  )
+      : []),
+    ...(memoWidth > 0 && regionWidth > 0
+      ? [
+          {
+            x: regionWidth - MEMO_OFFSET_PX - memoWidth,
+            y: regionHeight - hudHeight - MEMO_OFFSET_PX - memoHeight,
+            width: memoWidth,
+            height: memoHeight,
+          },
+        ]
+      : []),
+  ])
 
   // Follow-loop scratch (plain lets — per-frame mutation must not retrigger the effect).
   let zoom = speedZoom(null)
@@ -178,10 +200,6 @@
   const hdg = $derived(live.heading != null ? Math.round(live.heading) % 360 : null)
   const altLabel = $derived(fmtAltitude(live.fix?.alt ?? null))
 
-  // The behind-compass strip sits on the HUD's top edge, whose height varies
-  // with the engine-gated OBD row — measured, not assumed.
-  let hudHeight = $state(0)
-
   // Records: today's elevation profile (server buckets, 30 s poll) folded
   // with the live fix each tick, so a new high shows the second it happens.
   const ELEVATION_POLL_MS = 30_000
@@ -205,6 +223,17 @@
   function onGesture(): void {
     suspended = true
   }
+
+  // Voice memo button, floating on the HUD's top-right corner (the HUD row has
+  // no width to spare on a phone): one tap starts, the next stops (or the cap
+  // does). The recorder is a store singleton — leaving Drive stops a capture and saves
+  // it, and an upload in flight carries on without this view.
+  const memoBlocked = supportMessage(memo.support)
+  const memoLabel = $derived(
+    memo.phase === 'recording'
+      ? 'Stop voice memo'
+      : memoBlocked || `Record a voice memo (up to ${MEMO_MAX_MS / 1000} s)`,
+  )
 
   function recenter(): void {
     suspended = false
@@ -302,6 +331,7 @@
       clearInterval(wakeTimer)
       clearInterval(obdTimer)
       clearInterval(elevationTimer)
+      memo.stop()
       releaseWakeLock()
       if (view) {
         view.offUserMove(onGesture)
@@ -397,12 +427,40 @@
   })
 </script>
 
-<div class="map-region">
+<div class="map-region" bind:clientWidth={regionWidth} bind:clientHeight={regionHeight}>
   {#if statusLabel}
     <div class="drive-status" class:drive-status--bad={live.status === 'offline' || live.status === 'no-fix'}>
       {statusLabel}
     </div>
   {/if}
+
+  <div class="drive-memo-dock" style:bottom={`${hudHeight + MEMO_OFFSET_PX}px`}>
+    {#if memo.notice}
+      <div class="drive-memo-note" class:drive-memo-note--bad={memo.notice.err} role="status">
+        {memo.notice.text}
+      </div>
+    {/if}
+    <button
+      type="button"
+      class="drive-memo"
+      class:drive-memo--rec={memo.phase === 'recording'}
+      class:drive-memo--off={memo.support !== 'ok'}
+      title={memoLabel}
+      aria-label={memoLabel}
+      aria-pressed={memo.phase === 'recording'}
+      disabled={memo.phase === 'starting'}
+      bind:offsetWidth={memoWidth}
+      bind:offsetHeight={memoHeight}
+      onclick={() => memo.toggle()}
+    >
+      {#if memo.phase === 'recording'}
+        <span class="drive-memo-dot"></span>{fmtElapsed(memo.elapsedMs)}
+      {:else}
+        🎙
+      {/if}
+      {#if memo.uploading > 0}<span class="drive-memo-up" title="Uploading">↑</span>{/if}
+    </button>
+  </div>
 
   {#if suspended}
     <button type="button" class="drive-recenter" onclick={recenter}>⌖ Recenter</button>
