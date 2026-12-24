@@ -176,7 +176,7 @@ export interface MapChromeDef {
  * map view — engine-wide state gets shell chrome, view-local state stays in the
  * view. Drive keeps its rail short (HUD knobs + style): the column sits where
  * the town-compass marks along the top-right edge would go, and its layer set
- * is Map's (no Data layers button — plans/data-layers-plan.md L11).
+ * is Map's (no Data layers button — .claude/modules/frontend.md L11).
  */
 export const MAP_CHROME: Record<MapViewPath, MapChromeDef> = {
   '/map': { rail: ['data', 'style', 'inspect'], timeDock: 'gps' },

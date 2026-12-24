@@ -2,7 +2,7 @@
  * Time axes — a selection window, the playhead inside it, and the frame
  * lists of the frame layers drawn against it.
  *
- * A window is per view (plans/data-layers-plan.md T8): Map and Trends share
+ * A window is per view (.claude/modules/frontend.md T8): Map and Trends share
  * the global Selection, while the Weather preset holds its own (trailing 6 h,
  * live) so a visit there neither clobbers Map's window nor shows radar for
  * last month. Each axis carries one playhead and the frame index its enabled

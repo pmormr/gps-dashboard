@@ -1,7 +1,7 @@
 """Master-grid derivation, export-strip split, and tile-pyramid rendering.
 
 Deterministic given its inputs (the layer spec and the fetched strip images), so
-the geometry is table-testable with synthetic images. The design (P0-verified):
+the geometry is table-testable with synthetic images. The design (verified live):
 
 * The master canvas is snapped to the layer's native-zoom tile lattice, so
   slicing it into ``{z}/{x}/{y}`` tiles is exact — no fractional resampling drift.

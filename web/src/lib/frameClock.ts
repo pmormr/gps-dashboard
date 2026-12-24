@@ -5,7 +5,7 @@
  * instants, a nominal cadence and a `maxAge`; the playhead is an instant `t`
  * inside the selection window. Everything here answers "which frame is true
  * at `t`, and where are the holes" with no stores, fetches or MapLibre, so
- * the rules in plans/data-layers-plan.md (T1, T2, T4) are table-testable.
+ * the rules in .claude/modules/frontend.md (T1, T2, T4) are table-testable.
  * All instants are epoch-ms; frame lists are ascending.
  */
 
@@ -97,7 +97,7 @@ export interface MergedFrames {
 }
 
 /**
- * One layer from two archives (plans/data-layers-plan.md T3): what was
+ * One layer from two archives (.claude/modules/frontend.md T3): what was
  * observed, continued by what is forecast. Observation wins wherever it
  * exists — a forecast frame is kept only after the newest observed one.
  *

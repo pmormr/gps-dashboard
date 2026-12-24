@@ -6,7 +6,7 @@ geometry, time contract, retention, and — as a separate *source spec* — how 
 frames are fetched. The fetcher, the delivery routes, the ``/data`` chunks and
 ``/api/weather/layers`` all read it. Adding a raster layer is adding a
 :class:`RasterLayer`; a new upstream *kind* is a new source spec plus its
-driver in ``weather/drivers.py`` (see plans/data-layers-plan.md).
+driver in ``weather/drivers.py`` (see .claude/modules/weather.md).
 
 Path resolution lives here too so the fetcher (writer) and the Flask route
 (reader) resolve the same archive location from one place.
@@ -28,7 +28,7 @@ RADAR_SERVICE_URL = (
 
 
 #: Rolling-archive window shared by every weather layer unless its entry
-#: argues otherwise (plans/data-layers-plan.md L13).
+#: argues otherwise (.claude/modules/weather.md L13).
 RETENTION = timedelta(days=30)
 
 
@@ -178,7 +178,7 @@ class ValueScale:
 
 #: The temperature ramp, °F: palette index = °F + 61, so 1..255 spans
 #: −60…194 °F in whole degrees. Observed and forecast temperature share it
-#: (one ramp both sides of now — plans/data-layers-plan.md T3).
+#: (one ramp both sides of now — .claude/modules/frontend.md T3).
 TEMPERATURE_SCALE = ValueScale(
     unit='°F',
     offset=61,
@@ -276,8 +276,8 @@ class VectorLayer:
     history: timedelta | None = None
 
 
-#: Layer one. The CONUS bbox is the plan estimate; the fetcher snaps it outward
-#: to the z8 tile lattice (P0: → master 11008×5888, 2 vertical exports).
+#: Layer one. The CONUS bbox is approximate; the fetcher snaps it outward to
+#: the z8 tile lattice (→ master 11008×5888, 2 vertical exports).
 RADAR = RasterLayer(
     id='radar',
     label='Radar',
@@ -291,7 +291,7 @@ RADAR = RasterLayer(
     cadence=timedelta(minutes=7),
     max_age=timedelta(minutes=15),
     # The playhead inside Map's time window gives older radar a use ("the
-    # weather when I drove this"); order 17 GB at the PNG8 frame size.
+    # weather when I drove this"); ~35 GB at the ~6 MB frames the Pi averages.
     retention=RETENTION,
     attribution='NOAA/NWS MRMS base reflectivity',
 )
@@ -484,8 +484,7 @@ TEMP_FCST = RasterLayer(
     scale=TEMPERATURE_SCALE,
 )
 
-#: Registry of raster layers, keyed by id, in bottom-to-top draw order. Grows
-#: per plans/data-layers-plan.md.
+#: Registry of raster layers, keyed by id, in bottom-to-top draw order.
 RASTER_LAYERS: dict[str, RasterLayer] = {
     layer.id: layer for layer in (SNOW, RAIN_1H, RAIN_24H, RAIN_72H, TEMP, TEMP_FCST, RADAR)
 }

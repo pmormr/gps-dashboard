@@ -10,7 +10,7 @@
  *
  * *Which* layers are on is per view, not engine-wide: each map route keeps
  * its own enabled set, so visiting Weather and coming back leaves Map as it
- * was (plans/data-layers-plan.md L1).
+ * was (.claude/modules/frontend.md L1).
  */
 
 import type { WeatherRasterMeta, WeatherVectorMeta } from './api'
@@ -49,7 +49,7 @@ export interface LegendItem {
 }
 
 /**
- * A frame layer's time contract (plans/data-layers-plan.md T1). Owned by the
+ * A frame layer's time contract (.claude/modules/frontend.md T1). Owned by the
  * backend registry and read from `/api/weather/layers` (the `layerMeta`
  * store) — this table deliberately carries no copy.
  */
@@ -77,7 +77,7 @@ export interface LayerDef {
   legend?: readonly LegendItem[]
   /**
    * Options of one row that are separate backend archives — rain's
-   * accumulation period (plans/data-layers-plan.md T5). The first is the
+   * accumulation period (.claude/modules/frontend.md T5). The first is the
    * default. A layer without variants is its own archive.
    */
   variants?: readonly LayerVariant[]
@@ -85,7 +85,7 @@ export interface LayerDef {
    * The backend archive holding this layer's *forecast*: its frames (keyed
    * by valid time) continue the layer's own past the newest observed one, so
    * the row draws observation left of now and forecast right of it
-   * (plans/data-layers-plan.md T3).
+   * (.claude/modules/frontend.md T3).
    */
   forecast?: string
 }

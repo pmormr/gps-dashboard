@@ -2,7 +2,7 @@
  * Served layer metadata — the frame layers' time contracts, read once from
  * the backend registry (`/api/weather/layers`).
  *
- * The backend owns cadence and max age (plans/data-layers-plan.md T1); the
+ * The backend owns cadence and max age (.claude/modules/frontend.md T1); the
  * frontend keeps no copy, so a frame layer has no clock — and draws nothing —
  * until this store has loaded. A failed load retries on a timer: the same
  * server serves the frames, so there is nothing to show in the meantime.

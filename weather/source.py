@@ -5,7 +5,7 @@ stay table-testable; :class:`ImageServerClient` wraps httpx for the two calls th
 fetcher makes — the catalog ``query`` (which frames exist upstream now) and
 ``exportImage`` (fetch one strip at a frame instant).
 
-P0 findings baked in: enumeration filters ``idp_subset`` so one raster comes
+Verified against the live service: enumeration filters ``idp_subset`` so one raster comes
 back per cycle (the catalog otherwise returns CONUS + CARIB + … per instant),
 the frame key is the raster's ``idp_validtime`` (epoch-ms), and that same value
 is the ``exportImage`` ``time`` — one API surface for enumerate and fetch.
