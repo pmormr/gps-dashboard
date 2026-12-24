@@ -105,6 +105,42 @@ def init_db(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_annotations_start_time
             ON annotations(start_time);
 
+        -- Spoken notes pinned to where the van was when they were said. User-
+        -- authored and not rebuildable, like annotations — which is why the
+        -- audio is a BLOB here and not a file: it rides the DB backup. The row
+        -- is created the instant capture starts (timestamp = server time,
+        -- lat/lon/heading/speed = the latest raw fix, NULL when stale) and the
+        -- audio arrives in a second request, so a failed upload never loses
+        -- where/when and a memo without audio is the same object. audio holds
+        -- the capture source's original bytes, mime says what they are.
+        -- duration_s is the client's elapsed time until a worker overwrites it
+        -- with the decoded length. waveform is the radio log's JSON envelope
+        -- (0..255 bars), NULL until derived. transcript_state: none (no audio)
+        -- | pending | done | failed; transcript_model names what wrote the
+        -- transcript ('manual' for a hand edit). Never SELECT * here — list
+        -- reads must not drag the BLOBs along.
+        CREATE TABLE IF NOT EXISTS voice_memos (
+            id               INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp        TEXT NOT NULL,
+            lat              REAL,
+            lon              REAL,
+            heading          REAL,
+            speed            REAL,
+            source           TEXT NOT NULL DEFAULT 'browser',
+            duration_s       REAL,
+            mime             TEXT,
+            audio            BLOB,
+            waveform         TEXT,
+            transcript       TEXT,
+            transcript_state TEXT NOT NULL DEFAULT 'none',
+            transcript_model TEXT,
+            title            TEXT NOT NULL DEFAULT '',
+            notes            TEXT NOT NULL DEFAULT '',
+            created_at       TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_voice_memos_timestamp
+            ON voice_memos(timestamp);
+
         CREATE TABLE IF NOT EXISTS sensors (
             id          INTEGER PRIMARY KEY AUTOINCREMENT,
             node        TEXT NOT NULL,

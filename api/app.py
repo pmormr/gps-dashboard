@@ -11,6 +11,7 @@ from api.routes.docs import docs_bp
 from api.routes.drone import drone_bp
 from api.routes.fridge import fridge_bp
 from api.routes.globe import globe_bp
+from api.routes.memos import memos_bp
 from api.routes.obd import obd_bp
 from api.routes.passes import passes_bp
 from api.routes.phone import phone_bp
@@ -44,6 +45,7 @@ def create_app():
     app.register_blueprint(drone_bp)
     app.register_blueprint(fridge_bp)
     app.register_blueprint(globe_bp)
+    app.register_blueprint(memos_bp)
     app.register_blueprint(passes_bp)
     app.register_blueprint(obd_bp)
     app.register_blueprint(phone_bp)
