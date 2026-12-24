@@ -1,0 +1,22 @@
+[Unit]
+Description=Voice-memo post-processing (decode, envelope, offline whisper transcript)
+
+[Service]
+Type=oneshot
+User=pmorgan
+WorkingDirectory=/mnt/nvme/gps-dashboard
+Environment=PYTHONPATH=/mnt/nvme/gps-dashboard
+Environment=GPS_DB_PATH=/mnt/nvme/data/gps_history.db
+# whisper.cpp is a hand install outside the repo (static whisper-cli + one
+# model); without it the run still stores envelopes and leaves transcripts
+# pending. Two threads: a memo takes ~13 s and half the cores stay free.
+Environment=GPS_WHISPER_BIN=/mnt/nvme/whisper/whisper-cli
+Environment=GPS_WHISPER_MODEL=/mnt/nvme/whisper/ggml-base.en.bin
+Environment=GPS_WHISPER_THREADS=2
+Nice=10
+# Fired every minute and almost always idle: keep systemd's own
+# Starting/Finished lines out of the journal, and raise the worker's output
+# (one line per memo it handles) above that bar.
+LogLevelMax=notice
+SyslogLevel=notice
+ExecStart=/mnt/nvme/gps-dashboard/.venv/bin/python -m memos.transcribe

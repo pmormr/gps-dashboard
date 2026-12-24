@@ -1,0 +1,13 @@
+[Unit]
+Description=Drain the voice-memo transcription queue
+
+[Timer]
+# A memo is a few seconds of speech and nobody waits on the transcript, so a
+# minute's latency is fine; an idle run is one indexed query. The service is a
+# oneshot, so a long drain simply delays the next firing — runs never overlap.
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
