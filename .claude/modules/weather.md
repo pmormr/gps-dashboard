@@ -191,10 +191,6 @@ Code anchors to these numbers.
 
 ## Known limits
 
-- A forecast row's clock is the wider of its two archives' (`frontend.md`,
-  *Frame layers*): with the forecast's 370 min max age, a hole shorter than
-  that in *observed* temperature draws the older frame instead of reading as a
-  gap. Holes refill once a link returns.
 - Live and scrubbed warning counts differ: live counts zone-only alerts, the
   history is polygons only.
 - Radar has no legend — its service exposes no class legend.
@@ -237,7 +233,6 @@ Deferred, each a known gap rather than a candidate layer:
 
 - **Zone-only alerts do not draw** — they carry no geometry; drawing them needs
   the NWS zone shapes joined in.
-- **Per-frame max age for a merged row** — closes the first known limit above.
 - **A van-centered higher-resolution capture** beside the national mosaic —
   only if state-level detail from the national frames disappoints.
 

@@ -229,8 +229,12 @@ all chrome is idiomatic Svelte, with stores as the seam (UI intent → engine fa
     `mergeForecast` keeps the observed frames and appends the forecast ones after the
     newest of them, the axis remembers where the forecast starts
     (`forecastStart` / `archiveOfFrame`), and the driver loads and shows each frame
-    from its owner's deck — both decks share the row's slot. The row's clock is the
-    two archives' combined (`layerClock`: finer cadence, longer max age). Crossing
+    from its owner's deck — both decks share the row's slot. The row steps by the
+    two archives' combined clock (`layerClock`: finer cadence, longer max age), but
+    **max age is per frame** (`mergedMaxAge`): an observed frame ages by the
+    observed archive, a forecast frame by the forecast's — one row-wide span would
+    have to be the forecast's long one, and a hole in what was observed would draw
+    a stale frame instead of reading as a gap. Crossing
     the seam hides one deck as the other's frame is requested, so an unprimed
     crossing can blank for a moment.
   - **Draw order is by slot, not by load order.** `deckSlot(id)` (`FRAME_STACK`:
