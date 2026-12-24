@@ -31,6 +31,7 @@ from weather.source import (
     REPO_USER_AGENT,
     ArcGisLatestClient,
     ImageServerClient,
+    NotPublished,
     SourceError,
 )
 
@@ -260,12 +261,17 @@ class GribIndexedDriver:
         return list(range(newest, oldest - 1, -_HOUR_MS))
 
     def render(self, frame_ms: int) -> Iterable[Tile]:
-        """Read the frame hour's field by byte range and build its pyramid."""
+        """Read the frame hour's field by byte range and build its pyramid.
+
+        Raises:
+            NotPublished: The cycle's file is not in the archive yet.
+            SourceError: The fetch or the decode failed.
+        """
         url = self._url(frame_ms)
         try:
             index = self._client.get(f'{url}.idx', headers=_GRIB_HEADERS)
             if index.status_code == 404:
-                raise SourceError('cycle not published')
+                raise NotPublished('cycle not published')
             index.raise_for_status()
             span = grib.parse_index(index.text).get(self._source.message)
             if span is None:

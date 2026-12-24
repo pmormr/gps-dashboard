@@ -16,7 +16,7 @@ from grib_encoder import NX, NY, REFERENCE, grib_message, simple_packed
 
 from weather import drivers
 from weather.registry import RADAR, TEMP, GribIndexed
-from weather.source import SourceError
+from weather.source import NotPublished, SourceError
 
 HOUR = 3_600_000
 FRAME = round(REFERENCE.timestamp() * 1000)
@@ -85,9 +85,9 @@ def test_render_reads_one_message_by_range_and_builds_value_tiles():
     assert 'github.com' in seen[0].headers['User-Agent']
 
 
-def test_unpublished_cycle_is_a_source_error():
+def test_unpublished_cycle_is_not_published():
     driver = _driver(lambda request: httpx.Response(404))
-    with pytest.raises(SourceError, match='not published'):
+    with pytest.raises(NotPublished, match='not published'):
         driver.render(FRAME)
 
 

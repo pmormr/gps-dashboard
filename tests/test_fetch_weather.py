@@ -19,7 +19,7 @@ from tools import fetch_weather
 from weather import archive, drivers
 from weather.drivers import Tile
 from weather.registry import RADAR, RasterLayer
-from weather.source import SourceError
+from weather.source import NotPublished, SourceError
 
 MINUTE = 60_000
 
@@ -35,6 +35,7 @@ class FakeDriver:
         *,
         up: bool = True,
         failing: frozenset[int] = frozenset(),
+        late: frozenset[int] = frozenset(),
         empty: frozenset[int] = frozenset(),
         list_error: bool = False,
         lists_offline: bool = False,
@@ -44,6 +45,7 @@ class FakeDriver:
         self.frames = frames
         self.up = up
         self.failing = failing
+        self.late = late
         self.empty = empty
         self.list_error = list_error
         self.listed = 0
@@ -63,6 +65,8 @@ class FakeDriver:
         self.rendered.append(frame_ms)
         if frame_ms in self.failing:
             raise SourceError('export failed')
+        if frame_ms in self.late:
+            raise NotPublished('cycle not published')
         if frame_ms in self.empty:
             return []
         return [(8, 40, 90, Image.new('RGBA', (256, 256), (9, 9, 9, 255)))]
@@ -145,6 +149,15 @@ def test_one_failed_frame_does_not_stop_the_run(archive_root):
     driver = FakeDriver(FRAMES, failing=frozenset({FRAMES[2]}))
     assert fetch_weather.fetch_layer(RADAR, driver=driver, now_ms=NOW) == 2
     assert archive.existing_frames(RADAR.id) == {FRAMES[0], FRAMES[1]}
+
+
+def test_a_late_frame_is_skipped_without_reading_as_a_failure(archive_root, capsys):
+    driver = FakeDriver(FRAMES, late=frozenset({FRAMES[2]}))
+    assert fetch_weather.fetch_layer(RADAR, driver=driver, now_ms=NOW) == 2
+    assert archive.existing_frames(RADAR.id) == {FRAMES[0], FRAMES[1]}
+    out = capsys.readouterr().out
+    assert f'frame {FRAMES[2]} not published yet' in out
+    assert 'FAILED' not in out
 
 
 def test_empty_frame_is_not_written(archive_root):

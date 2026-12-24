@@ -34,6 +34,14 @@ class SourceError(RuntimeError):
     """An upstream call returned something other than the expected payload."""
 
 
+class NotPublished(SourceError):
+    """A frame the source lists is not upstream yet.
+
+    Expected rather than a fault: a cycle can land later than its usual
+    publish lag, and the next run retries it.
+    """
+
+
 def catalog_params(subset: str) -> dict[str, str]:
     """REST catalog ``query`` params enumerating one subset's frames.
 

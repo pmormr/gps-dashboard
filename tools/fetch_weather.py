@@ -38,7 +38,7 @@ from weather.registry import (
     RasterLayer,
     VectorLayer,
 )
-from weather.source import SourceError
+from weather.source import NotPublished, SourceError
 
 
 def _now_ms() -> int:
@@ -120,6 +120,9 @@ def fetch_layer(
         for frame_ms in todo:
             try:
                 n = archive.pack_frame(layer, frame_ms, source.render(frame_ms))
+            except NotPublished:
+                print(f'[{layer.id}] frame {frame_ms} not published yet')
+                continue
             except (SourceError, OSError) as exc:
                 print(f'[{layer.id}] frame {frame_ms} FAILED: {exc}')
                 continue
