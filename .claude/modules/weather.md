@@ -204,18 +204,44 @@ Code anchors to these numbers.
 
 ## Roadmap
 
-No plan file is open; these are the candidates, in rough order of value.
+No plan file is open. Candidates in rough order of value; the service names
+were checked live (2026-07-28 / 2026-12-22) and need no key. Two hosts cover
+them: the `mapservices.weather.noaa.gov` ArcGIS instances (existing drivers)
+and nowcoast GeoServer WMS (`https://nowcoast.noaa.gov/geoserver/ows` — one new
+`wms` source kind).
 
 - **Other forecast fields** on the issuance path — wind / gust, PoP, QPF, snow
-  amount, sky. Each needs a `ValueScale` and a conversion; forecast rain joins
-  the `rain` row the way temperature's does.
-- **GOES cloud cover** and **lightning strike density** — nowcoast GeoServer
-  WMS, which needs one new `wms` source kind (density is the free form; raw
-  strike points are licensed).
-- **Vector layers on the warnings pattern** — local storm reports, SPC
-  convective + fire-weather outlooks, NIFC fire perimeters, WPC fronts / QPF,
-  tropical track + cone.
-- **More ArcGIS rasters on existing drivers** — smoke / air quality
-  (`air_quality/ndgd_*`), flash-flood guidance (`precip/rfc_gridded_ffg`).
-- **Per-frame max age for a merged row**, which would close the first known
-  limit above.
+  amount, sky (the same NDFD directories as `ds.temp.bin`). Each needs a
+  `ValueScale` and a conversion; forecast rain joins the `rain` row the way
+  temperature's does.
+- **GOES cloud cover** — nowcoast `satellite:goes_visible_imagery` (0.5 km,
+  5 min, daytime) + `satellite:goes_longwave_imagery` (2 km IR, night).
+- **Lightning strike density** — nowcoast
+  `lightning_detection:ldn_lightning_strike_density`. Density is the free
+  form; raw strike points are licensed.
+- **Local storm reports** — `vector/…/obs/nws_local_storm_reports`; vector, on
+  the warnings pattern.
+- **SPC convective + fire-weather outlooks** — `outlooks/SPC_wx_outlks`
+  (FeatureServer → GeoJSON) + `fire_weather/SPC_firewx`.
+- **Smoke / dust / air quality** — `raster/…/air_quality/ndgd_*` ImageServers.
+- **Fire detections / perimeters** — NIFC / WFIGS public FeatureServers (a
+  different host, plain GeoJSON query).
+- **Flash-flood guidance** — `raster/…/precip/rfc_gridded_ffg`.
+- **Outlook tier** — WPC fronts + national forecast chart
+  (`outlooks/natl_fcst_wx_chart`), WPC QPF + winter-precip probabilities, CPC
+  6–10 / 8–14-day and drought outlooks.
+- **Tropical track + cone** — the `tropical` ArcGIS instance, or nowcoast
+  `tropical_cyclones:*`.
+
+Deferred, each a known gap rather than a candidate layer:
+
+- **Zone-only alerts do not draw** — they carry no geometry; drawing them needs
+  the NWS zone shapes joined in.
+- **Per-frame max age for a merged row** — closes the first known limit above.
+- **A van-centered higher-resolution capture** beside the national mosaic —
+  only if state-level detail from the national frames disappoints.
+
+Dead ends, so they are not re-surveyed: the mapservices NDFD folder holds only
+`NDFD_temp`; nowcoast has no air-temperature or precipitation layers; Iowa
+Mesonet's OGC services carry MRMS precip, GOES and NEXRAD but no temperature;
+`opengeo.ncep.noaa.gov`'s `conus_bref_qcd` WMS is a radar alternative, unused.

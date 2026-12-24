@@ -296,6 +296,8 @@ all chrome is idiomatic Svelte, with stores as the seam (UI intent → engine fa
   - **T2** — gaps are gaps and say so: *loading*, *none captured* and *failed*
     read differently. Live is the one exception — newest frame regardless of
     age, with an age label (off-grid, stale-but-labelled beats blank).
+    *Failed* means the frame-index fetch failed; a single tile that fails to
+    load is not surfaced.
   - **T3** — observed + forecast are one layer where both exist, on one ramp.
   - **T4** — stepping follows the finest-cadence enabled layer; the rest follow
     by resolving.
