@@ -1055,6 +1055,11 @@ export async function putMemoAudio(id: number, audio: Blob, durationS: number): 
   return data
 }
 
+/** One memo's metadata — how a client watches its transcript arrive. */
+export function getMemo(id: number): Promise<Memo> {
+  return getJSON<Memo>(`/api/memos/${id}`)
+}
+
 /** Delete a memo and its audio. */
 export function deleteMemo(id: number): Promise<void> {
   return sendJSON<void>(`/api/memos/${id}`, 'DELETE')

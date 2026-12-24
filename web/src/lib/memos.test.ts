@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   captureSupport,
+  excerpt,
   fmtElapsed,
   isRetryable,
   MEMO_MIME_PREFERENCE,
@@ -10,6 +11,7 @@ import {
   RETRY_MAX_MS,
   retryDelayMs,
   supportMessage,
+  transcriptNotice,
 } from './memos'
 
 /** A DOMException-shaped error with the given name. */
@@ -103,5 +105,47 @@ describe('micErrorMessage', () => {
   it('falls back for anything else', () => {
     expect(micErrorMessage('boom')).toBe('Could not open the microphone')
     expect(micErrorMessage(named('AbortError'))).toBe('Could not open the microphone')
+  })
+})
+
+describe('excerpt', () => {
+  it('leaves short text alone', () => {
+    expect(excerpt('red awning', 90)).toBe('red awning')
+  })
+
+  it('cuts at a word boundary and marks it', () => {
+    const out = excerpt('a wide gravel pullout just past mile marker 42', 24)
+    expect(out).toBe('a wide gravel pullout…')
+    expect(out.length).toBeLessThanOrEqual(24)
+  })
+
+  it('hard-cuts a single long word', () => {
+    expect(excerpt('x'.repeat(50), 10)).toBe(`${'x'.repeat(9)}…`)
+  })
+})
+
+describe('transcriptNotice', () => {
+  it('is null until the worker has finished', () => {
+    expect(transcriptNotice({ transcript: null, transcript_state: 'pending' })).toBeNull()
+    expect(transcriptNotice({ transcript: null, transcript_state: 'none' })).toBeNull()
+  })
+
+  it('quotes a finished transcript', () => {
+    expect(transcriptNotice({ transcript: ' Testing voice memo. ', transcript_state: 'done' })).toEqual({
+      text: '“Testing voice memo.”',
+      err: false,
+    })
+  })
+
+  it('says so when nothing was said', () => {
+    expect(transcriptNotice({ transcript: '', transcript_state: 'done' })?.text).toMatch(/No speech/)
+    expect(transcriptNotice({ transcript: null, transcript_state: 'done' })?.err).toBe(false)
+  })
+
+  it('reports a failure as an error', () => {
+    expect(transcriptNotice({ transcript: null, transcript_state: 'failed' })).toEqual({
+      text: 'Transcription failed',
+      err: true,
+    })
   })
 })

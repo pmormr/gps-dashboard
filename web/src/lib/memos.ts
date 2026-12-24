@@ -9,6 +9,8 @@
  * fallback (plans/voice-memos-plan.md VM1).
  */
 
+import type { Memo } from './api'
+
 /** Hard cap on one memo; the recorder stops itself here. */
 export const MEMO_MAX_MS = 60_000
 
@@ -28,6 +30,19 @@ export const MEMO_MIME_PREFERENCE: readonly string[] = [
 
 /** Longest wait between upload attempts. */
 export const RETRY_MAX_MS = 30_000
+
+/** How often a saved memo's row is re-read while its transcript is awaited. */
+export const TRANSCRIPT_POLL_MS = 5_000
+
+/**
+ * How long to keep asking. The Pi's worker runs every minute and takes ~13 s a
+ * memo, so a transcript normally lands well inside this; past it the memo is
+ * still transcribed, just not announced.
+ */
+export const TRANSCRIPT_WAIT_MS = 180_000
+
+/** Longest transcript excerpt shown on the Drive view. */
+export const TRANSCRIPT_EXCERPT_CHARS = 90
 
 /** Whether this page can record: yes, no because it is plain http, or no API. */
 export type CaptureSupport = 'ok' | 'insecure' | 'unsupported'
@@ -98,6 +113,32 @@ export function retryDelayMs(attempt: number): number {
  */
 export function isRetryable(status: number | null): boolean {
   return status === null || status >= 500 || status === 408 || status === 429
+}
+
+/** Shorten text to `max` characters, breaking at a word and marking the cut. */
+export function excerpt(text: string, max: number): string {
+  if (text.length <= max) return text
+  const cut = text.slice(0, max - 1)
+  const space = cut.lastIndexOf(' ')
+  return `${(space > max / 2 ? cut.slice(0, space) : cut).trimEnd()}…`
+}
+
+/**
+ * What to tell the driver about a saved memo's transcript, or null while it
+ * is still being worked on.
+ *
+ * Args:
+ *   memo: The memo row as last read.
+ */
+export function transcriptNotice(
+  memo: Pick<Memo, 'transcript' | 'transcript_state'>,
+): { text: string; err: boolean } | null {
+  if (memo.transcript_state === 'failed') return { text: 'Transcription failed', err: true }
+  if (memo.transcript_state !== 'done') return null
+  const text = (memo.transcript ?? '').trim()
+  return text
+    ? { text: `“${excerpt(text, TRANSCRIPT_EXCERPT_CHARS)}”`, err: false }
+    : { text: 'No speech heard in that memo', err: false }
 }
 
 /** A `getUserMedia` rejection as a sentence a driver can act on. */

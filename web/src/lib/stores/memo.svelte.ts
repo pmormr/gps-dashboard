@@ -8,13 +8,15 @@
  * with opening the microphone, so a slow permission prompt cannot move the
  * pin. The recording is uploaded when capture stops; the blob stays in memory
  * and the upload repeats, backing off, until the server takes it or refuses
- * it outright. A reload loses a blob that has not landed.
+ * it outright. A reload loses a blob that has not landed. Once saved, the
+ * memo's row is polled until the Pi's worker has transcribed it and the first
+ * line of the transcript is shown.
  *
  * The rules (format choice, retry timing, what is retryable, the messages)
  * are pure and live in `lib/memos.ts`.
  */
 
-import { createMemo, deleteMemo, HttpError, type Memo, putMemoAudio } from '../api'
+import { createMemo, deleteMemo, getMemo, HttpError, type Memo, putMemoAudio } from '../api'
 import { errMsg } from '../errors'
 import {
   type CaptureSupport,
@@ -26,6 +28,9 @@ import {
   pickMimeType,
   retryDelayMs,
   supportMessage,
+  TRANSCRIPT_POLL_MS,
+  TRANSCRIPT_WAIT_MS,
+  transcriptNotice,
 } from '../memos'
 
 /** Idle, opening the mic and creating the row, or capturing. */
@@ -39,6 +44,9 @@ export interface MemoNotice {
 
 /** How long a notice stays up. */
 const NOTICE_MS = 4000
+
+/** A transcript is something to read, so it stays up longer. */
+const TRANSCRIPT_NOTICE_MS = 9000
 
 /** How often the elapsed counter ticks while recording. */
 const ELAPSED_TICK_MS = 200
@@ -79,12 +87,12 @@ class MemoStore {
     if (this.#recorder?.state === 'recording') this.#recorder.stop()
   }
 
-  #notify(text: string, err = false): void {
+  #notify(text: string, err = false, ms = NOTICE_MS): void {
     this.notice = { text, err }
     clearTimeout(this.#noticeTimer)
     this.#noticeTimer = setTimeout(() => {
       this.notice = null
-    }, NOTICE_MS)
+    }, ms)
   }
 
   async #start(): Promise<void> {
@@ -162,6 +170,7 @@ class MemoStore {
         try {
           await putMemoAudio(id, blob, durationS)
           this.#notify('Memo saved')
+          void this.#announceTranscript(id)
           return
         } catch (err) {
           if (!isRetryable(err instanceof HttpError ? err.status : null)) {
@@ -174,6 +183,24 @@ class MemoStore {
       }
     } finally {
       this.uploading -= 1
+    }
+  }
+
+  /**
+   * Re-read a saved memo until the Pi has transcribed it, then show what it
+   * heard — the driver's check that the note said what they meant. Gives up
+   * quietly: the transcript still lands, it just is not announced.
+   */
+  async #announceTranscript(id: number): Promise<void> {
+    const deadline = performance.now() + TRANSCRIPT_WAIT_MS
+    while (performance.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, TRANSCRIPT_POLL_MS))
+      const row = await getMemo(id).catch(() => null)
+      const notice = row && transcriptNotice(row)
+      if (notice) {
+        this.#notify(notice.text, notice.err, TRANSCRIPT_NOTICE_MS)
+        return
+      }
     }
   }
 }
