@@ -16,6 +16,13 @@ describe('at', () => {
     expect(playhead.at({ from: 2_000, to: 6_000 })).toBe(6_000)
   })
 
+  it('parks at now when the window reaches past it', () => {
+    const playhead = new PlayheadStore()
+    expect(playhead.at({ from: 1_000, to: 9_000 }, 5_000)).toBe(5_000)
+    playhead.seek(8_000)
+    expect(playhead.at({ from: 1_000, to: 9_000 }, 5_000)).toBe(8_000)
+  })
+
   it('holds a scrubbed instant', () => {
     const playhead = new PlayheadStore()
     playhead.seek(3_000)

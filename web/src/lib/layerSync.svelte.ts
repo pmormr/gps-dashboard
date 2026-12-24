@@ -25,7 +25,7 @@ import { untrack } from 'svelte'
 import { getWeatherFrames, getWeatherValue } from './api'
 import { setDroneEnabled } from './drone'
 import { errMsg } from './errors'
-import { nearestIndex } from './frameClock'
+import { mergeForecast, nearestIndex } from './frameClock'
 import { emptyFC, nearestByTime } from './geo'
 import { setPoiCategories, setSuppressedIds } from './labels'
 import {
@@ -40,7 +40,7 @@ import type { MapView as MapViewType } from './map'
 import { clearPhone, clearPhoneLive, syncPhone, syncPhoneLive } from './phone'
 import { clearPlaces, expandGroups, syncPlaces } from './places'
 import { annotations } from './stores/annotations.svelte'
-import { axisFor, type TimeAxis } from './stores/axis.svelte'
+import { axisFor, layerClock, type TimeAxis } from './stores/axis.svelte'
 import { layerMeta } from './stores/layerMeta.svelte'
 import { layers } from './stores/layers.svelte'
 import { selection } from './stores/selection.svelte'
@@ -90,6 +90,7 @@ function clearDisabled(view: View, path: MapViewPath): void {
   for (const def of LAYERS) {
     if (isFrameLayer(def) && !layers.isOn(path, def.id)) {
       view.setDeckHidden(layers.archiveOf(def.id), true)
+      if (def.forecast) view.setDeckHidden(def.forecast, true)
     }
   }
 }
@@ -108,6 +109,13 @@ function clearDisabled(view: View, path: MapViewPath): void {
  * panel's choice: picking another variant drops the old archive's deck and
  * frame list and loads the new one's.
  *
+ * A row with a `forecast` archive draws from two decks in one slot: its
+ * frame list is the observed frames continued by the forecast's
+ * (`mergeForecast`), and each frame is loaded into, and shown from, the deck
+ * of the archive that owns it. Crossing from the last observed frame to the
+ * first forecast one hides one deck as the other's frame is requested, so an
+ * unprimed crossing can show nothing for the moment the tiles take.
+ *
  * @param getView Reactive getter for the engine façade.
  * @param path The routed map view.
  * @param axis The view's time axis.
@@ -120,9 +128,13 @@ function mountFrameLayer(
   def: LayerDef,
 ): void {
   const id = def.id
+  const forecast = def.forecast
   let wasOn = false
   let token = 0
   let lastArchive: string | null = null
+
+  /** The archives this row draws from: its own, then its forecast's. */
+  const archivesOf = (archive: string): string[] => (forecast ? [archive, forecast] : [archive])
 
   // The frame index for the window. Reaches back one max-age past the left
   // edge so the frame already true at the window's start resolves. Re-runs on
@@ -143,30 +155,46 @@ function mountFrameLayer(
     }
     if (!layers.isOn(path, id)) {
       token++
-      if (wasOn) view.clearDeck(archive)
-      else view.setDeckHidden(archive, true)
+      for (const each of archivesOf(archive)) {
+        if (wasOn) view.clearDeck(each)
+        else view.setDeckHidden(each, true)
+      }
       wasOn = false
       untrack(() => axis.setFrames(id, null))
       setStatus(id, '')
       return
     }
     wasOn = true
-    view.setDeckSlot(archive, deckSlot(id))
-    view.setDeckHidden(archive, false)
-    const clock = layerMeta.clockOf(archive)
+    for (const each of archivesOf(archive)) {
+      view.setDeckSlot(each, deckSlot(id))
+      view.setDeckHidden(each, false)
+    }
+    const clock = layerClock(def)
     if (!clock) {
       if (layerMeta.failed) setStatus(id, 'Unavailable')
       return
     }
     const { from, to } = axis.window
     const mine = ++token
-    getWeatherFrames(archive, from - clock.maxAgeMs, to)
-      .then((resp) => {
+    const index = (each: string): Promise<number[]> =>
+      getWeatherFrames(each, from - clock.maxAgeMs, to).then((resp) =>
+        [...resp.frames].sort((a, b) => a - b),
+      )
+    // A forecast that fails to load costs the forecast, not the layer.
+    const ahead = forecast ? index(forecast).catch(() => [] as number[]) : Promise.resolve([])
+    Promise.all([index(archive), ahead])
+      .then(([observed, forecasted]) => {
         if (mine !== token) return
-        const frames = [...resp.frames].sort((a, b) => a - b)
-        axis.setFrames(id, frames)
-        const count = `${frames.length} frame${frames.length === 1 ? '' : 's'} in window`
-        setStatus(id, frames.length ? count : 'None in this window')
+        const merged = mergeForecast(observed, forecasted)
+        axis.setFrames(id, merged.frames, merged.forecastFrom)
+        const total = merged.frames.length
+        const count = `${total} frame${total === 1 ? '' : 's'} in window`
+        const split = merged.forecastFrom
+        const ahead = split == null ? 0 : merged.frames.filter((f) => f >= split).length
+        setStatus(
+          id,
+          total ? (ahead ? `${count} · ${ahead} forecast` : count) : 'None in this window',
+        )
       })
       .catch(() => {
         if (mine !== token) return
@@ -185,10 +213,21 @@ function mountFrameLayer(
   let loadedFrames: readonly number[] | undefined
   let center = 0
   let recenterTimer: ReturnType<typeof setTimeout> | null = null
+
+  /** Split frames between the row's own deck and its forecast's. */
+  const byArchive = (frames: readonly number[]): Map<string, number[]> => {
+    const archive = layers.archiveOf(id)
+    const split = new Map<string, number[]>(archivesOf(archive).map((each) => [each, []]))
+    for (const frame of frames) split.get(axis.archiveOfFrame(def, frame))?.push(frame)
+    return split
+  }
+
   const applyNeighborhood = (view: View, frames: readonly number[]): void => {
     loaded = sliceRange(frames.length, center, LOADED_FRAME_CAP)
     loadedFrames = frames
-    view.setDeckFrames(layers.archiveOf(id), frames.slice(loaded.start, loaded.end))
+    for (const [each, part] of byArchive(frames.slice(loaded.start, loaded.end))) {
+      view.setDeckFrames(each, part)
+    }
   }
 
   $effect(() => {
@@ -213,21 +252,22 @@ function mountFrameLayer(
       }, RECENTER_THROTTLE_MS)
     }
     // A gap resolves to null: the deck hides every frame rather than holding
-    // a stale one.
-    view.showDeckFrame(archive, frame)
+    // a stale one. Of a merged row's two decks only the frame's owner shows.
+    const owner = frame == null ? null : axis.archiveOfFrame(def, frame)
+    for (const each of archivesOf(archive)) view.showDeckFrame(each, each === owner ? frame : null)
     if (axis.playhead.playing && frame != null && frames.length) {
-      view.primeDeckFrames(
-        archive,
-        Array.from(
-          { length: Math.min(PLAYBACK_LOOKAHEAD, frames.length - 1) },
-          (_, k) => frames[(center + 1 + k) % frames.length],
-        ),
+      const next = Array.from(
+        { length: Math.min(PLAYBACK_LOOKAHEAD, frames.length - 1) },
+        (_, k) => frames[(center + 1 + k) % frames.length],
       )
+      for (const [each, part] of byArchive(next)) if (part.length) view.primeDeckFrames(each, part)
     }
   })
 
   $effect(() => {
-    getView()?.setDeckOpacity(layers.archiveOf(id), layers.opacityOf(id))
+    const view = getView()
+    const opacity = layers.opacityOf(id)
+    for (const each of archivesOf(layers.archiveOf(id))) view?.setDeckOpacity(each, opacity)
   })
 
   $effect(() => () => {
@@ -332,17 +372,21 @@ export function mountLayerSync(getView: () => View | undefined, path: MapViewPat
         layerMeta.rasterOf(layers.archiveOf(l.id))?.scale != null,
     )
     if (!valued.length) return
+    // Tracked on purpose: when a value layer's frame changes, this effect
+    // re-runs and its cleanup closes a reading taken from the old frame.
+    for (const def of valued) axis.frameFor(def)
     const onTap = (at: { lat: number; lon: number }): void => {
       const reads = valued.flatMap((def) => {
         const frame = axis.frameFor(def)
-        return frame == null ? [] : [{ def, frame, archive: layers.archiveOf(def.id) }]
+        return frame == null ? [] : [{ def, frame, archive: axis.archiveOfFrame(def, frame) }]
       })
       if (!reads.length) return
       const mine = ++tapToken
       Promise.all(
         reads.map(async (r) => {
           const got = await getWeatherValue(r.archive, r.frame, at.lat, at.lon)
-          return { label: r.def.label, frame: r.frame, value: got.value, unit: got.unit }
+          const label = axis.isForecast(r.def, r.frame) ? `${r.def.label} forecast` : r.def.label
+          return { label, frame: r.frame, value: got.value, unit: got.unit }
         }),
       )
         .then((readings) => {

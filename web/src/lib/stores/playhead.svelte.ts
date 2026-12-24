@@ -3,8 +3,9 @@
  *
  * The window is a *range* (range layers draw everything inside it); the
  * playhead is the one instant frame layers answer for. Parked, it sits at the
- * window's end — which is "now" while the window is live — and Play animates
- * it across the window. One playhead belongs to one window: the store holds
+ * window's end — which is "now" while the window is live (and stays at now
+ * when a forecast stretches the window past it) — and Play animates it
+ * across the window. One playhead belongs to one window: the store holds
  * no window of its own and reads the instant against whichever window it is
  * asked about, so a zoom or shift of the window re-clamps it for free.
  */
@@ -41,14 +42,16 @@ export class PlayheadStore {
   }
 
   /**
-   * The playhead's instant for a window: the window's end while parked, else
+   * The playhead's instant for a window: its parking spot while parked, else
    * the scrubbed instant clamped into the window.
    *
-   * @param window The selection window the playhead lives in.
+   * @param window The window the playhead lives in.
+   * @param parkAt Where a parked playhead sits — the window's end, unless
+   *   the window reaches past now (a forecast), where it sits at now.
    * @returns The instant frame layers resolve against.
    */
-  at(window: Span): number {
-    if (this.instant == null) return window.to
+  at(window: Span, parkAt: number = window.to): number {
+    if (this.instant == null) return parkAt
     return Math.min(window.to, Math.max(window.from, this.instant))
   }
 

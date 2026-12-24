@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    FORECAST_REACHES,
     groupedLayersFor,
     isFrameLayer,
     type LayerId,
@@ -69,6 +70,20 @@
                   class:variant-chip--on={layers.variantOf(layer.id) === variant.key}
                   aria-checked={layers.variantOf(layer.id) === variant.key}
                   onclick={() => layers.setVariant(layer.id, variant.key)}>{variant.label}</button>
+              {/each}
+            </div>
+          {/if}
+          {#if layer.forecast}
+            <div class="variant-chips" role="radiogroup" aria-label={`${layer.label} forecast reach`}>
+              <span class="variant-chips-label">Forecast</span>
+              {#each FORECAST_REACHES as reach (reach.ms)}
+                <button
+                  type="button"
+                  role="radio"
+                  class="variant-chip"
+                  class:variant-chip--on={layers.forecastReachMs === reach.ms}
+                  aria-checked={layers.forecastReachMs === reach.ms}
+                  onclick={() => (layers.forecastReachMs = reach.ms)}>{reach.label}</button>
               {/each}
             </div>
           {/if}

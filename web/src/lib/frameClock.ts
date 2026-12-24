@@ -55,15 +55,18 @@ export function resolveFrame(frames: readonly number[], t: number, maxAgeMs: num
 }
 
 /**
- * The live-mode frame: the newest one, however old. Off-grid, a
- * stale-but-labelled frame beats a blank map — the one exception to
- * {@link resolveFrame}'s strictness.
+ * The live-mode frame: the newest one at or before now, however old.
+ * Off-grid, a stale-but-labelled frame beats a blank map — the one exception
+ * to {@link resolveFrame}'s strictness. Frames *after* now (a forecast's) are
+ * never the live frame: they are reached by moving the playhead.
  *
  * @param frames Frame instants, ascending.
- * @returns The newest frame instant, or null when there are none.
+ * @param now The live instant.
+ * @returns The newest frame instant not after `now`, or null when there is none.
  */
-export function newestFrame(frames: readonly number[]): number | null {
-  return frames.length ? frames[frames.length - 1] : null
+export function newestFrame(frames: readonly number[], now: number): number | null {
+  const i = floorIndex(frames, now)
+  return i < 0 ? null : frames[i]
 }
 
 /**
@@ -71,9 +74,9 @@ export function newestFrame(frames: readonly number[]): number | null {
  * live, {@link resolveFrame} otherwise.
  *
  * @param frames Frame instants, ascending.
- * @param t The playhead instant.
+ * @param t The playhead instant (now, while live).
  * @param maxAgeMs How long a frame stays true.
- * @param live Whether the window follows now with the playhead parked at its end.
+ * @param live Whether the window follows now with the playhead parked at it.
  * @returns The frame instant to show, or null for nothing.
  */
 export function frameAt(
@@ -82,7 +85,32 @@ export function frameAt(
   maxAgeMs: number,
   live: boolean,
 ): number | null {
-  return live ? newestFrame(frames) : resolveFrame(frames, t, maxAgeMs)
+  return live ? newestFrame(frames, t) : resolveFrame(frames, t, maxAgeMs)
+}
+
+/** An observed frame list continued by a forecast's. */
+export interface MergedFrames {
+  /** Observed frames, then the forecast frames after the newest of them. */
+  frames: number[]
+  /** The first forecast frame's instant, or null when none made it in. */
+  forecastFrom: number | null
+}
+
+/**
+ * One layer from two archives (plans/data-layers-plan.md T3): what was
+ * observed, continued by what is forecast. Observation wins wherever it
+ * exists — a forecast frame is kept only after the newest observed one.
+ *
+ * @param observed Observed frame instants, ascending.
+ * @param forecast Forecast frame instants (valid times), ascending.
+ */
+export function mergeForecast(
+  observed: readonly number[],
+  forecast: readonly number[],
+): MergedFrames {
+  const newest = observed.length ? observed[observed.length - 1] : -Infinity
+  const ahead = forecast.filter((f) => f > newest)
+  return { frames: [...observed, ...ahead], forecastFrom: ahead.length ? ahead[0] : null }
 }
 
 /**
@@ -156,12 +184,47 @@ export function firstInWindow(frames: readonly number[], window: Span): number |
 }
 
 /**
- * The instant a playback tick moves to: one lead-layer frame forward, wrapping
- * to the window's first frame at the end — the loop.
+ * The instant one step from `t` across every enabled layer (T4).
+ *
+ * The lead layer — the finest cadence — sets the pace wherever it has
+ * coverage: its neighbouring frame is the step while that frame is within
+ * the lead's max age of `t`. Where the lead runs out (radar has no frames
+ * after now; a forecast does), the step is the nearest frame of any layer in
+ * that direction, so the playhead keeps moving through the others.
  *
  * @param layers The enabled clocked layers.
  * @param t The playhead instant.
- * @param window The selection window.
+ * @param dir -1 for the previous frame, 1 for the next.
+ * @param window The window.
+ * @returns The instant to move to, or null at the edge of every layer.
+ */
+export function stepTarget(
+  layers: readonly ClockLayer[],
+  t: number,
+  dir: -1 | 1,
+  window: Span,
+): number | null {
+  const lead = leadLayer(layers, window)
+  if (!lead) return null
+  const viaLead = stepInstant(lead.frames, t, dir, window)
+  if (viaLead != null && Math.abs(viaLead - t) <= lead.maxAgeMs) return viaLead
+  let nearest: number | null = null
+  for (const layer of layers) {
+    const next = stepInstant(layer.frames, t, dir, window)
+    if (next != null && (nearest == null || Math.abs(next - t) < Math.abs(nearest - t))) {
+      nearest = next
+    }
+  }
+  return nearest
+}
+
+/**
+ * The instant a playback tick moves to: one step forward ({@link stepTarget}),
+ * wrapping to the window's earliest frame at the end — the loop.
+ *
+ * @param layers The enabled clocked layers.
+ * @param t The playhead instant.
+ * @param window The window.
  * @returns The next instant, or null when no layer has a frame to play.
  */
 export function nextPlayInstant(
@@ -169,9 +232,14 @@ export function nextPlayInstant(
   t: number,
   window: Span,
 ): number | null {
-  const lead = leadLayer(layers, window)
-  if (!lead) return null
-  return stepInstant(lead.frames, t, 1, window) ?? firstInWindow(lead.frames, window)
+  const next = stepTarget(layers, t, 1, window)
+  if (next != null) return next
+  let first: number | null = null
+  for (const layer of layers) {
+    const start = firstInWindow(layer.frames, window)
+    if (start != null && (first == null || start < first)) first = start
+  }
+  return first
 }
 
 /**

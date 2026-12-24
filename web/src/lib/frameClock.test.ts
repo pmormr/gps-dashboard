@@ -9,6 +9,8 @@ import {
   coverageGaps,
   firstInWindow,
   frameAt,
+  mergeForecast,
+  stepTarget,
   gapAt,
   leadLayer,
   nearestIndex,
@@ -44,8 +46,13 @@ describe('resolveFrame', () => {
 
 describe('newestFrame', () => {
   it('ignores age — the live-mode exception', () => {
-    expect(newestFrame(FRAMES)).toBe(67 * MIN)
-    expect(newestFrame([])).toBeNull()
+    expect(newestFrame(FRAMES, 500 * MIN)).toBe(67 * MIN)
+    expect(newestFrame([], 500 * MIN)).toBeNull()
+  })
+
+  it('never reaches past now, into a forecast', () => {
+    expect(newestFrame([...FRAMES, 600 * MIN, 660 * MIN], 500 * MIN)).toBe(67 * MIN)
+    expect(newestFrame([600 * MIN], 500 * MIN)).toBeNull()
   })
 })
 
@@ -172,5 +179,59 @@ describe('gapAt', () => {
 
   it('is null where a frame covers the playhead', () => {
     expect(gapAt(FRAMES, window, MAX_AGE, 10 * MIN)).toBeNull()
+  })
+})
+
+describe('mergeForecast', () => {
+  it('continues the observed frames with the forecast after them', () => {
+    expect(mergeForecast([10, 20, 30], [20, 30, 40, 50])).toEqual({
+      frames: [10, 20, 30, 40, 50],
+      forecastFrom: 40,
+    })
+  })
+
+  it('is all forecast with nothing observed, and none with nothing ahead', () => {
+    expect(mergeForecast([], [40, 50])).toEqual({ frames: [40, 50], forecastFrom: 40 })
+    expect(mergeForecast([10, 20], [10, 20])).toEqual({ frames: [10, 20], forecastFrom: null })
+    expect(mergeForecast([10], [])).toEqual({ frames: [10], forecastFrom: null })
+  })
+})
+
+describe('stepTarget', () => {
+  const radar = { id: 'radar', frames: [0, 7, 14, 21].map((m) => m * MIN), cadenceMs: 7 * MIN, maxAgeMs: 15 * MIN }
+  const temp = {
+    id: 'temp',
+    frames: [-60, 0, 60, 120, 180].map((m) => m * MIN),
+    cadenceMs: 60 * MIN,
+    maxAgeMs: 110 * MIN,
+  }
+  const window = { from: -90 * MIN, to: 200 * MIN }
+
+  it('follows the lead layer where it has coverage', () => {
+    expect(stepTarget([radar, temp], 7 * MIN, 1, window)).toBe(14 * MIN)
+    expect(stepTarget([temp, radar], 14 * MIN, -1, window)).toBe(7 * MIN)
+  })
+
+  it('carries on through another layer past the lead\u2019s last frame', () => {
+    expect(stepTarget([radar, temp], 21 * MIN, 1, window)).toBe(60 * MIN)
+    expect(stepTarget([radar, temp], 60 * MIN, 1, window)).toBe(120 * MIN)
+  })
+
+  it('steps back through the other layer until the lead covers again', () => {
+    expect(stepTarget([radar, temp], 180 * MIN, -1, window)).toBe(120 * MIN)
+    expect(stepTarget([radar, temp], 60 * MIN, -1, window)).toBe(21 * MIN)
+  })
+
+  it('reaches back before the lead\u2019s first frame too', () => {
+    expect(stepTarget([radar, temp], 0, -1, window)).toBe(-60 * MIN)
+  })
+
+  it('is null at the edge of every layer, or with nothing to step', () => {
+    expect(stepTarget([radar, temp], 180 * MIN, 1, window)).toBeNull()
+    expect(stepTarget([], 0, 1, window)).toBeNull()
+  })
+
+  it('loops playback from the window\u2019s earliest frame of any layer', () => {
+    expect(nextPlayInstant([radar, temp], 180 * MIN, window)).toBe(-60 * MIN)
   })
 })

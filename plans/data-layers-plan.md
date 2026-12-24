@@ -3,8 +3,9 @@
 **Status:** P0–P3 **deployed 2026-12-23** (main `53cfa70c`, both remotes);
 **P4 in progress** — rain totals, snow depth and observed temperature
 (P4.1–P4.5) **deployed 2026-12-23** (main `d0f7b0b5`; the Pi is backfilling
-a month of temperature); forecast temperature (P4.6) in progress. See *Where
-we are* and *P4 breakdown*.
+a month of temperature); forecast temperature (P4.6) **built, committed, not
+yet pushed**. Left in P4: the 7-day forecast file and the other forecast
+fields; then P5. See *Where we are* and *P4 breakdown*.
 Unifies every map overlay (GPS track, phone, drone,
 places, radar, warnings, new weather layers) behind one frontend registry and
 one **Data layers** panel — the move the shared map engine made for maps — and
@@ -493,6 +494,25 @@ Items:
   one-layer-both-sides merge (T3) and the forecast reach (T9). Needs its own
   walk before building.
 - **P4.7 — Tests, docs, build, deploy** per layer.
+
+**P4.6 as built (2026-12-23):** `GribIssuance` + `IssuanceSource` +
+`fetch_weather.fetch_issuance` (HEAD every 3 h; download only on a changed
+`Last-Modified`; every frame rewritten by valid time; stale future frames
+dropped; frames kept 6 h past valid; a failed attempt still counts as a
+check); the `temp_fcst` archive. Frontend: `forecast: 'temp_fcst'` on the
+`temp` row — frames merged observed-then-forecast, two decks in one slot —
+plus T9: the axis window reaches past now by the row's Off / 24 h / 3 d
+choice (default 24 h), the parked playhead stays at now, stepping and
+playback carry through layers with no frames ahead (`stepTarget`). Live on
+the laptop: 48 frames (71 h) fetched + decoded + tiled in 39 s, ~1 MB each.
+Checked in headless Chromium against a seeded archive: live shows the newest
+observed frame; steps cross into forecast and back; a tap reads the forecast
+archive; the reach chips resize the window. Departures / limits: with reach
+Off the newest forecast frames up to now still continue the observed ones
+(the 1–2 h the analysis lags); a seam crossing that was not primed can blank
+for a moment; radar and the other non-forecast layers read "no forecast"
+past now; the Pi-side cost of an issuance is unmeasured (P0 estimated ~70 s
+of decode).
 
 **P4.6 calls (user, 2026-12-23):** poll for a new issuance **every 3 hours**
 (one issuance is a 49 MB file — ~390 MB/day); ship the **3-day** file first,

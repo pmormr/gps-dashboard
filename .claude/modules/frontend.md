@@ -198,7 +198,14 @@ all chrome is idiomatic Svelte, with stores as the seam (UI intent → engine fa
   lane per frame layer. The time rules are pure and table-tested in `frameClock.ts`:
   a frame resolves as the newest ≤ t within the layer's `maxAge`, *except live*,
   which shows the newest regardless with an age label;
-  stepping/playing follows the finest-cadence enabled layer and loops the window.
+  stepping/playing follows the finest-cadence enabled layer where it has coverage
+  and carries on through the nearest frame of any layer where it has none
+  (`stepTarget` — radar ends at now, a forecast does not), looping the window.
+  **The window can reach past now:** while the selection is live and the view has a
+  forecast-bearing layer on, `axis.window` extends right by `layers.forecastReachMs`
+  (the row's Off / 24 h / 3 d chips). The selection itself is untouched (the track,
+  Trends and the density strip still end at now), the parked playhead sits at *now*,
+  not at the window's end, and the live frame is the newest at or before now.
   On Map the hover ghost dot also marks a scrubbed playhead on the trail.
 - **Frame layers** (radar; each raster after it is a registry entry with
   `time: 'frame'`) — a frame layer's clock (cadence + max age) is **served, not
@@ -217,6 +224,15 @@ all chrome is idiomatic Svelte, with stores as the seam (UI intent → engine fa
     take that archive, while the axis, status and opacity stay keyed by the row id.
     Picking another variant clears the sibling archives' decks and the row's frame
     list before the new one loads.
+  - **A row may be two archives joined at now.** `forecast` on a registry row names
+    the archive whose frames (keyed by valid time) continue the row's own:
+    `mergeForecast` keeps the observed frames and appends the forecast ones after the
+    newest of them, the axis remembers where the forecast starts
+    (`forecastStart` / `archiveOfFrame`), and the driver loads and shows each frame
+    from its owner's deck — both decks share the row's slot. The row's clock is the
+    two archives' combined (`layerClock`: finer cadence, longer max age). Crossing
+    the seam hides one deck as the other's frame is requested, so an unprimed
+    crossing can blank for a moment.
   - **Draw order is by slot, not by load order.** `deckSlot(id)` (`FRAME_STACK`:
     snow < rain < temp < radar) names an invisible anchor layer (`wx-slot-N`) each deck
     inserts its frames under; warnings sit above every slot.

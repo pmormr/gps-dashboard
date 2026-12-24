@@ -88,10 +88,16 @@
       case 'empty':
         return { text: 'none captured in this window', tone: 'dim' }
       case 'shown':
+        if (axis.isForecast(layer, status.frame)) {
+          return { text: `forecast ${frameTimeLabel(status.frame)}`, tone: 'ok' }
+        }
         return axis.live
           ? { text: frameAgeLabel(status.frame, nowMs), tone: 'ok' }
           : { text: frameTimeLabel(status.frame), tone: 'ok' }
       case 'gap':
+        // Past now, a layer with nothing to show has no forecast — that is
+        // not a capture hole.
+        if (instant > axis.selection.range.to.getTime()) return { text: 'no forecast', tone: 'dim' }
         return {
           text: status.gap
             ? `none captured ${frameTimeLabel(status.gap.from)}–${frameTimeLabel(status.gap.to)}`
@@ -181,7 +187,7 @@
       class:ph-btn--on={playhead.parked}
       onclick={() => playhead.park()}
       aria-label="Park the playhead at the end of the window"
-      title="Jump to the end of the window">⏭</button>
+      title={axis.reachMs ? 'Jump back to now' : 'Jump to the end of the window'}>⏭</button>
   </div>
 
   {#if labels}

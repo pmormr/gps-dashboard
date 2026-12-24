@@ -81,7 +81,21 @@ export interface LayerDef {
    * default. A layer without variants is its own archive.
    */
   variants?: readonly LayerVariant[]
+  /**
+   * The backend archive holding this layer's *forecast*: its frames (keyed
+   * by valid time) continue the layer's own past the newest observed one, so
+   * the row draws observation left of now and forecast right of it
+   * (plans/data-layers-plan.md T3).
+   */
+  forecast?: string
 }
+
+/** How far past now a live window reaches while a forecast layer is on (T9). */
+export const FORECAST_REACHES: readonly { label: string; ms: number }[] = [
+  { label: 'Off', ms: 0 },
+  { label: '24 h', ms: 24 * 3_600_000 },
+  { label: '3 d', ms: 72 * 3_600_000 },
+]
 
 /** One option of a layer with variants. */
 export interface LayerVariant {
@@ -202,11 +216,12 @@ export const LAYERS: readonly LayerDef[] = [
     id: 'temp',
     label: 'Temperature',
     icon: '🌡',
-    hint: 'Air temperature · hourly analysis · tap the map for a reading',
+    hint: 'Air temperature · observed up to now, forecast after · tap the map for a reading',
     group: 'weather',
     time: 'frame',
     views: ['/map', '/weather'],
     defaultOn: [],
+    forecast: 'temp_fcst',
   },
   {
     id: 'snow',

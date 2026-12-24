@@ -20,6 +20,7 @@ import type { Place } from '../api'
 import {
   archiveFor,
   defaultEnabled,
+  FORECAST_REACHES,
   layerDef,
   type LayerId,
   layerSetView,
@@ -70,6 +71,10 @@ class LayersStore {
   // Frame-layer opacity (radar and the rasters after it) — a layer control,
   // engine-wide like the paint it sets. Absent = the default.
   private opacity = $state<Partial<Record<LayerId, number>>>({})
+
+  // How far past now a live window reaches while a forecast layer is on
+  // (the axis applies it) — one setting for every view, like opacity.
+  forecastReachMs = $state(FORECAST_REACHES[1].ms)
 
   // The chosen option of a layer with variants (rain's accumulation period)
   // — engine-wide like opacity. Absent = the layer's default.
