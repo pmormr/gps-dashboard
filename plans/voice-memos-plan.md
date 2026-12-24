@@ -162,14 +162,24 @@ Hard constraints found while shaping:
   build links `whisper-cli` against `.so` files in its build tree, so it runs
   in place but does not relocate — build `-DBUILD_SHARED_LIBS=OFF` for the
   Phase 2 install.
-- [ ] **Real cabin clip** — the proxy is clean TTS + synthetic noise, not a
-      voice over road noise through a real mic. Record one at highway speed
-      once Phase 1's button exists, re-run the three models, and confirm
-      `base.en`. Same clip settles whether Chrome's `noiseSuppression` (on by
-      default) helps or hurts whisper.
-- [ ] **Phone pass (Android Chrome, https origin)** — permission prompt, a
-      capture across tab-background and screen-lock, and the insecure-origin
-      flag on the plain-HTTP fallback.
+- **First real recordings (2026-12-23, laptop mic, parked, a stream talking in
+  the background)** — four memos of 2–6 s. `base.en` transcribed all four
+  exactly; `tiny.en` and `small.en` each missed "mid-capture". The background
+  voices did not reach any transcript. Cost is flat for short clips (whisper
+  pads to a 30 s window): ~5 s on four threads for `base.en`, ~18 s for
+  `small.en`. `base.en` stands.
+- **Trap — a suspended capture lies about its length.** Closing the laptop lid
+  mid-memo kept the 5.5 s said before it and uploaded them on wake, but the
+  client's elapsed time read 24.8 s (wall clock across the sleep). So the
+  stored `duration_s` is only a hint until the worker writes the decoded
+  length (VM9) — nothing may seek or draw against it before then.
+- [ ] **Real cabin clip** — still wanted at highway speed: road noise through
+      the mic is the case the recordings above do not cover. Same clip settles
+      whether Chrome's `noiseSuppression` (on by default) helps or hurts whisper.
+- [ ] **Phone pass (Android Chrome, https origin)** — the plain-http gate is
+      confirmed on device (2026-12-23). Open on the phone: the permission
+      prompt, a capture across tab-background and screen-lock, and the
+      insecure-origin flag.
 
 ## Phase 1 — Data model + API + capture (deployed 2026-12-23)
 
