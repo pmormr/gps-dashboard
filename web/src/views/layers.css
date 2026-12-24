@@ -83,6 +83,7 @@
 /* A layer's variant picker (rain's accumulation period): one-of chips. */
 .variant-chips {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   margin: 6px 0 0 22px;
 }
@@ -93,8 +94,9 @@
   color: var(--text-dim);
 }
 .variant-chip {
-  padding: 2px 10px;
+  padding: 2px 8px;
   font-size: 11px;
+  white-space: nowrap;
   color: var(--text-dim);
   background: none;
   border: 1px solid var(--border);

@@ -95,6 +95,7 @@ export const FORECAST_REACHES: readonly { label: string; ms: number }[] = [
   { label: 'Off', ms: 0 },
   { label: '24 h', ms: 24 * 3_600_000 },
   { label: '3 d', ms: 72 * 3_600_000 },
+  { label: '7 d', ms: 168 * 3_600_000 },
 ]
 
 /** One option of a layer with variants. */
