@@ -6,8 +6,9 @@
 > review them later as pins on the Map with playback + an offline transcript.
 > **Shaped 2026-11-08** (VM1 laptop-first, VM3 BLOB, VM4 whisper.cpp confirmed).
 > **Phase 0 spiked 2026-12-23** — both unknowns answered on proxies, two
-> real-world passes left (below). **Phase 1 built + deployed the same day** —
-> the 🎙 button is live on Drive; the phone pass is next, then Phase 2.
+> real-world passes left (below). **Phases 1–2 built + deployed the same day** —
+> the 🎙 button is live on Drive and memos are transcribed on the Pi within
+> about a minute. Next: Phase 3, the review surface on the Map.
 
 ## Context
 
@@ -176,10 +177,11 @@ Hard constraints found while shaping:
 - [ ] **Real cabin clip** — still wanted at highway speed: road noise through
       the mic is the case the recordings above do not cover. Same clip settles
       whether Chrome's `noiseSuppression` (on by default) helps or hurts whisper.
-- [ ] **Phone pass (Android Chrome, https origin)** — the plain-http gate is
-      confirmed on device (2026-12-23). Open on the phone: the permission
-      prompt, a capture across tab-background and screen-lock, and the
-      insecure-origin flag.
+- [ ] **Phone pass (Android Chrome, https origin)** — capture works
+      (2026-12-23: three memos, WebM/Opus, stored and decoded lengths agree,
+      all transcribed correctly) and the plain-http gate is confirmed on
+      device. Still unobserved on the phone: a capture across tab-background
+      and screen-lock, and the insecure-origin flag.
 
 ## Phase 1 — Data model + API + capture (deployed 2026-12-23)
 
@@ -216,25 +218,41 @@ Hard constraints found while shaping:
       https origin. No memo has been recorded there yet — the Phase 0 phone
       pass is the first real one.
 
-## Phase 2 — Offline transcription
+## Phase 2 — Offline transcription (deployed 2026-12-23)
 
-- [ ] `memos/transcribe.py` (new package, enumerate in `pyproject` packages):
-      drain pending rows → ffmpeg to 16 kHz mono WAV → `waveform` +
-      `duration_s` via the shared envelope builder (VM9 — lift `wav_envelope`
-      out of `radio/transmit.py` if the import drags the transmit plane in) →
-      `whisper-cli` → write transcript;
-      per-row failure isolation (`failed` + reason, never a stuck queue); a
-      vocabulary `--prompt` (town names from the ring? later).
-- [ ] `deploy/gps-memo-transcribe.{service,timer}` (1-minutely, `Nice=10`,
-      enabled-gated like the sensor readers). Trap: add the per-unit block to
-      the post-receive hook on the Pi for the brand-new unit.
-- [ ] System install (document in CLAUDE.md's offline system-package list):
-      whisper.cpp binary + model path under `/mnt/nvme/whisper/`,
-      env-overridable (`GPS_WHISPER_BIN`/`GPS_WHISPER_MODEL`). The Phase 0 tree
-      is already there with all three models; rebuild it static (see the trap)
-      and drop the two models not chosen.
-- [ ] Drive shows the transcript appear on the last memo (poll the row once
-      after save — no live push needed).
+- [x] **`memos/transcribe.py`** — drains waiting memos one at a time: ffmpeg →
+      transient 16 kHz WAV → decoded `duration_s` + `waveform`
+      (`radio/waveform.py::wav_envelope`, moved out of the transmit plane) →
+      `whisper-cli` → transcript. The envelope step needs only ffmpeg, so it
+      also runs where whisper is absent and the transcript stays `pending`.
+      A memo that cannot be decoded or transcribed is marked `failed` and the
+      drain moves on (an undecodable one gets an empty `[]` envelope so it
+      stops reading as waiting). **The reason goes to the journal, not a
+      column**; `--retry-failed` re-queues. A transcript is written only while
+      the memo is still `pending`, so a hand edit always wins.
+- [x] **`gps-memo-transcribe.{service,timer}`** — a oneshot every minute,
+      `Nice=10`, two whisper threads. `LogLevelMax=notice` keeps the idle
+      firings out of the journal (verified: three firings, no lines) and
+      `SyslogLevel=notice` lets the worker's one-line-per-memo output through.
+      Enabled by hand on the Pi (`systemctl enable --now`).
+- [x] **whisper.cpp install** (hand-built, outside the repo): v1.9.6, static
+      `/mnt/nvme/whisper/whisper-cli` + `/mnt/nvme/whisper/ggml-base.en.bin`,
+      paths in the unit as `GPS_WHISPER_BIN` / `GPS_WHISPER_MODEL`. Rebuild
+      from the checkout kept beside them: `uvx cmake -B build-static
+      -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF` then `--build
+      build-static --target whisper-cli` (the Pi has no system cmake).
+- [x] **Drive announces the transcript** — after a save the row is re-read
+      every 5 s for up to 3 min and the first line replaces "Memo saved".
+- First drain on the Pi: the seven test memos in 48 s (~6–8 s each on two
+  threads), every transcript correct.
+- [ ] **Hook block** — the timer has no block in the Pi's post-receive hook.
+      An enabled timer survives the unit reinstall + `daemon-reload`, so
+      nothing is broken; the other timers carry a re-assert block
+      (`weather-fetch` is the enabled-gated form) and this one does not yet.
+- [ ] A vocabulary `--prompt` (town names from the ring) — only if real
+      memos show place names being misheard.
+- Latency: up to ~75 s from stop to transcript (a minute's timer + ~13 s). A
+  path unit firing the worker on upload would cut it to ~15 s; not built.
 
 ## Phase 3 — Review surface
 
