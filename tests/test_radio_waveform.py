@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import wave
 from array import array
+from pathlib import Path
 
-from radio.waveform import block_subpeaks, build_envelope
+import pytest
+
+from radio.waveform import block_subpeaks, build_envelope, wav_envelope
 
 
 class TestBlockSubpeaks:
@@ -56,3 +60,37 @@ class TestBuildEnvelope:
     def test_quarter_scale_is_mid_high(self):
         # ±8192 (quarter scale) ≈ −12 dBFS → ~81% of a −64 dBFS window.
         assert build_envelope([8192], 1) == [207]
+
+
+class TestWavEnvelope:
+    @staticmethod
+    def _write(path: Path, samples: list[int], rate: int) -> None:
+        """Write mono S16_LE samples to a WAV."""
+        with wave.open(str(path), 'wb') as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(rate)
+            w.writeframes(array('h', samples).tobytes())
+
+    def test_stats_of_a_constant_tone(self, tmp_path: Path) -> None:
+        wav = tmp_path / 'tone.wav'
+        self._write(wav, [16000, -16000] * 24000, 48000)  # 1 s of ±16000
+        duration, peak_dbfs, rms_dbfs, waveform = wav_envelope(wav)
+        assert duration == pytest.approx(1.0, abs=0.01)
+        assert peak_dbfs == pytest.approx(-6.2, abs=0.3)  # 16000/32768 ≈ -6.2 dBFS
+        assert rms_dbfs == pytest.approx(-6.2, abs=0.3)  # constant amplitude → RMS == peak
+        assert waveform and all(0 <= b <= 255 for b in waveform)
+
+    def test_duration_follows_the_sample_rate(self, tmp_path: Path) -> None:
+        wav = tmp_path / 'speech-rate.wav'
+        self._write(wav, [1000] * 40000, 16000)  # 2.5 s at whisper's 16 kHz
+        duration, _, _, waveform = wav_envelope(wav)
+        assert duration == pytest.approx(2.5, abs=0.01)
+        assert len(waveform) == 250  # 10 bars per 100 ms block
+
+    def test_empty_file_is_empty(self, tmp_path: Path) -> None:
+        wav = tmp_path / 'empty.wav'
+        self._write(wav, [], 16000)
+        duration, _, _, waveform = wav_envelope(wav)
+        assert duration == 0.0
+        assert waveform == []

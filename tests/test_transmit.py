@@ -213,16 +213,6 @@ def test_tx_rel_path_layout() -> None:
     assert transmit.tx_rel_path(started) == 'tx/2026-07/20260720-130509-250.wav'
 
 
-def test_wav_envelope_stats(tmp_path: Path) -> None:
-    wav = tmp_path / 'tone.wav'
-    write_wav(wav, [16000, -16000] * 24000)  # 1 s of ±16000 at 48 kHz
-    duration, peak_dbfs, rms_dbfs, waveform = transmit.wav_envelope(wav)
-    assert duration == pytest.approx(1.0, abs=0.01)
-    assert peak_dbfs == pytest.approx(-6.2, abs=0.3)  # 16000/32768 ≈ -6.2 dBFS
-    assert rms_dbfs == pytest.approx(-6.2, abs=0.3)  # constant amplitude → RMS == peak
-    assert waveform and all(0 <= b <= 255 for b in waveform)
-
-
 def test_archive_and_log_inserts_tx_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv('GPS_RADIO_AUDIO_DIR', str(tmp_path / 'audio'))
     wav = tmp_path / 'src.wav'

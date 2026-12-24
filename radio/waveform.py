@@ -19,9 +19,11 @@ from __future__ import annotations
 
 import array
 import os
+import wave
 from collections.abc import Sequence
+from pathlib import Path
 
-from radio.vox import amplitude_dbfs
+from radio.vox import amplitude_dbfs, block_energy, rms_dbfs
 
 #: Sub-windows measured per 100 ms VOX block. One whole-block peak would cap the
 #: envelope's time resolution at the block cadence (~10 bars/s), too coarse for
@@ -100,3 +102,40 @@ def build_envelope(peaks: Sequence[int], buckets: int) -> list[int]:
         return []
     m = len(peaks)
     return [_encode(max(peaks[i * m // n : (i + 1) * m // n])) for i in range(n)]
+
+
+def wav_envelope(path: Path) -> tuple[float, float, float, list[int]]:
+    """Derive ``(duration_s, peak_dbfs, rms_dbfs, waveform)`` from a mono S16 WAV.
+
+    The whole-file form of what the recorder does incrementally — the same
+    per-block peak/energy and the same envelope builder — for audio that exists
+    as a finished file: an operator transmission's clean source, a voice memo's
+    decoded recording. Rows from any of them draw the same waveform strip.
+
+    Args:
+        path: A mono S16_LE WAV.
+
+    Returns:
+        Duration in seconds, whole-file peak/RMS in dBFS, and the 0..255 envelope.
+    """
+    with wave.open(str(path), 'rb') as w:
+        n_frames = w.getnframes()
+        rate = w.getframerate()
+        raw = w.readframes(n_frames)
+    block_bytes = max(2, int(rate * 0.1) * 2)  # 100 ms blocks, matching the recorder cadence
+    peak = sq_sum = total = 0
+    peaks: list[int] = []
+    for i in range(0, len(raw), block_bytes):
+        block = raw[i : i + block_bytes]
+        sq, blk_peak, n = block_energy(block)
+        sq_sum += sq
+        peak = max(peak, blk_peak)
+        total += n
+        peaks.extend(block_subpeaks(block, WAVEFORM_SUBBLOCKS))
+    duration = n_frames / rate if rate else 0.0
+    return (
+        duration,
+        round(amplitude_dbfs(float(peak)), 1),
+        round(rms_dbfs(sq_sum, total), 1),
+        build_envelope(peaks, WAVEFORM_BUCKETS),
+    )

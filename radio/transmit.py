@@ -23,7 +23,6 @@ import subprocess
 import sys
 import threading
 import time
-import wave
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
@@ -34,13 +33,7 @@ from sqlite3 import Connection
 from api.rigctld import Rigctld, RigctldError
 from common.timefmt import format_canonical
 from radio.paths import audio_dir, tx_sentinel_path
-from radio.vox import amplitude_dbfs, block_energy, rms_dbfs
-from radio.waveform import (
-    WAVEFORM_BUCKETS,
-    WAVEFORM_SUBBLOCKS,
-    block_subpeaks,
-    build_envelope,
-)
+from radio.waveform import wav_envelope
 
 #: Hard ceiling on how long PTT may stay asserted for one transmission — a hung
 #: playback cannot sit on the air longer than this. Env-overridable in the unit.
@@ -369,43 +362,6 @@ def tx_rel_path(started: datetime) -> str:
         The relative path (month subdir, ms-distinct name).
     """
     return started.strftime('tx/%Y-%m/%Y%m%d-%H%M%S') + f'-{started.microsecond // 1000:03d}.wav'
-
-
-def wav_envelope(path: Path) -> tuple[float, float, float, list[int]]:
-    """Derive ``(duration_s, peak_dbfs, rms_dbfs, waveform)`` from a mono S16 WAV.
-
-    Decodes the clean source we transmitted so a TX row carries the same stats and
-    waveform strip as an RX capture — reusing the recorder's per-block peak/energy
-    and the shared envelope builder, but over the whole file at once rather than
-    the recorder's incremental path.
-
-    Args:
-        path: A mono S16_LE WAV (the normalized audio that was transmitted).
-
-    Returns:
-        Duration in seconds, whole-file peak/RMS in dBFS, and the 0..255 envelope.
-    """
-    with wave.open(str(path), 'rb') as w:
-        n_frames = w.getnframes()
-        rate = w.getframerate()
-        raw = w.readframes(n_frames)
-    block_bytes = max(2, int(rate * 0.1) * 2)  # 100 ms blocks, matching the recorder cadence
-    peak = sq_sum = total = 0
-    peaks: list[int] = []
-    for i in range(0, len(raw), block_bytes):
-        block = raw[i : i + block_bytes]
-        sq, blk_peak, n = block_energy(block)
-        sq_sum += sq
-        peak = max(peak, blk_peak)
-        total += n
-        peaks.extend(block_subpeaks(block, WAVEFORM_SUBBLOCKS))
-    duration = n_frames / rate if rate else 0.0
-    return (
-        duration,
-        round(amplitude_dbfs(float(peak)), 1),
-        round(rms_dbfs(sq_sum, total), 1),
-        build_envelope(peaks, WAVEFORM_BUCKETS),
-    )
 
 
 def archive_and_log(
