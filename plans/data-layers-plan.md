@@ -56,8 +56,8 @@ timing of the GRIB path (P0 measured 2.4 s/frame with the spike code —
 re-measure with `grib_validate` on the Pi).
 
 **Layers live on the Pi (P4.1–P4.6):** `snow`, `rain_1h` / `rain_24h` /
-`rain_72h`, `temp` (observed, backfilling its month at 6 frames per 5-minute
-tick — started 2026-12-23 ~23:55Z, ~10 h), `temp_fcst` (the latest 3-day NDFD
+`rain_72h`, `temp` (observed, backfilling its month — 48 frames per
+5-minute tick since 2026-12-24 ~00:15Z, ~75 min for the rest), `temp_fcst` (the latest 3-day NDFD
 issuance, checked every 3 h). Per-layer detail is in *P4 breakdown*.
 
 **Watching the capture:** `/data` (Diagnostics → Data) has a row per archive
@@ -447,8 +447,9 @@ the next tick. Deployed: the Pi's first tick captured all three rain periods.
 
 **P4.5 as built (2026-12-23):** `GribIndexed` + `GribIndexedDriver` (frames =
 the hours inside retention, listed offline; one ranged read per frame through
-the `.idx`), the `temp` layer (z2–z6 over the whole RTMA grid, hourly, 6
-frames per run), and the capture loop's second gate: a source that lists
+the `.idx`), the `temp` layer (z2–z6 over the whole RTMA grid, hourly, 48
+frames per run — raised from 6 on 2026-12-23: the first cap was gentler
+than the Pi needs), and the capture loop's second gate: a source that lists
 offline is skipped only when nothing inside retention is missing, which is
 what refills an off-grid hole. `/api/weather/<layer>/value` +
 `valuetiles.value_at` answer tap-for-value from the archived frame; the

@@ -443,9 +443,10 @@ TEMP = RasterLayer(
     retention=RETENTION,
     attribution='NOAA/NWS RTMA',
     publish_lag=timedelta(minutes=45),
-    # ~6 MB and a few CPU-seconds per frame on the Pi: a month's backfill
-    # (720 frames) spreads over about a day of ticks instead of one long run.
-    frames_per_run=6,
+    # ~6 MB and ~2 CPU-seconds per frame on the Pi: two days of frames is
+    # ~1.6 min of a 5-minute tick, so a month's backfill (720 frames) takes
+    # about 75 minutes of ticks and an off-grid gap refills within a few.
+    frames_per_run=48,
     scale=TEMPERATURE_SCALE,
 )
 

@@ -142,5 +142,5 @@ def test_open_driver_picks_the_grib_driver_and_it_lists_offline():
 def test_temperature_layer_shape():
     assert TEMP.scale is not None and TEMP.scale.unit == '°F'
     assert TEMP.cadence == timedelta(hours=1)
-    assert TEMP.frames_per_run == 6
+    assert TEMP.frames_per_run == 48
     assert datetime.fromtimestamp(FRAME / 1000, tz=UTC) == REFERENCE
