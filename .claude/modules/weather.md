@@ -200,7 +200,7 @@ Code anchors to these numbers.
 - Radar has no legend — its service exposes no class legend.
 - Not yet observed on the Pi: a rain product replaced mid-capture, and a second
   forecast issuance replacing the first (both unit-tested).
-- Nothing in this tier has been checked on a phone or in Safari.
+- Chrome is the only browser target (laptop and phone); Safari is untested.
 
 ## Roadmap
 
