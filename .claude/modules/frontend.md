@@ -189,6 +189,15 @@ all chrome is idiomatic Svelte, with stores as the seam (UI intent → engine fa
   - **Loaders carry supersede tokens** (`phone.ts`, `places.ts`, `drone.ts`,
     `weather.ts` warnings): a fetch resolving after its layer was cleared must paint
     nothing, or it resurfaces on the next view.
+- **Borders** (`lib/borders.ts`, pure layer specs; the `borders` registry row, on by
+  default in Weather) — country + state lines redrawn *over* the weather decks, under
+  the warnings and labels. The basemap's own boundary lines are hairlines in the line
+  stack below every deck, so no deck opacity surfaces them. Cased, with the core
+  flipped by `mapGround` so it reads on bare ground and on any palette color. Drawn
+  from the style's `protomaps` source; a raster base gets its own source on the same
+  archive, capped at z7 so one line never pulls street-zoom tiles. **Counties are not
+  available at weather zooms** — the archive carries them from z8 only (country z0,
+  state z1), so a county row needs a separate asset.
 - **Time axes + playhead** — a window is a *range*, the playhead an *instant* inside
   it. `stores/axis.svelte.ts` pairs a Selection store with a `PlayheadStore` and the
   frame lists loaded for it: `mainAxis` (Map + Trends share the global window) and
