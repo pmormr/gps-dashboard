@@ -98,8 +98,13 @@ describe('per-view sets', () => {
     expect([...defaultEnabled('/map')].sort()).toEqual(['stops', 'track'])
   })
 
-  it('starts Weather on radar and warnings', () => {
-    expect([...defaultEnabled('/weather')].sort()).toEqual(['radar', 'warnings'])
+  it('starts Weather on radar, warnings and the borders that read over them', () => {
+    expect([...defaultEnabled('/weather')].sort()).toEqual(['borders', 'radar', 'warnings'])
+  })
+
+  it('offers the borders on Map, off until asked for', () => {
+    expect(layersFor('/map').map((l) => l.id)).toContain('borders')
+    expect(defaultEnabled('/map').has('borders')).toBe(false)
   })
 
   it('offers the weather layers on Map, off until asked for', () => {
@@ -113,6 +118,7 @@ describe('per-view sets', () => {
       'temp',
       'snow',
       'warnings',
+      'borders',
     ])
   })
 
@@ -122,8 +128,9 @@ describe('per-view sets', () => {
       'history',
       'places',
       'weather',
+      'reference',
     ])
-    expect(groupedLayersFor('/weather').map((g) => g.key)).toEqual(['weather'])
+    expect(groupedLayersFor('/weather').map((g) => g.key)).toEqual(['weather', 'reference'])
   })
 
   it('resolves Drive to Map’s set', () => {

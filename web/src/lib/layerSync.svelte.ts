@@ -82,6 +82,7 @@ function setStatus(id: LayerId, text: string): void {
 function clearDisabled(view: View, path: MapViewPath): void {
   if (!layers.isOn(path, 'track')) view.clearTrack()
   view.setStopsVisible(layers.isOn(path, 'stops'))
+  view.setBordersVisible(layers.isOn(path, 'borders'))
   if (!layers.isOn(path, 'phone')) clearPhone(view)
   if (!layers.isOn(path, 'phoneLive')) clearPhoneLive(view)
   if (!layers.isOn(path, 'drone')) void setDroneEnabled(view, false)
@@ -439,6 +440,11 @@ export function mountLayerSync(getView: () => View | undefined, path: MapViewPat
   // Stops ride the track's data; the row only gates their visibility.
   $effect(() => {
     getView()?.setStopsVisible(layers.isOn(path, 'stops'))
+  })
+
+  // Borders are lines of the basemap archive; the row only gates their visibility.
+  $effect(() => {
+    getView()?.setBordersVisible(layers.isOn(path, 'borders'))
   })
 
   // Phone history follows the selection window. `range` is read only while

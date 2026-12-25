@@ -20,6 +20,13 @@ import type { GeoJSONSource, Map as MlMap, Marker, Popup } from 'maplibre-gl'
 import { FetchSource, PMTiles, Protocol } from 'pmtiles'
 
 import {
+  BASEMAP_SOURCE,
+  BORDER_LAYER_IDS,
+  borderLayers,
+  BORDERS_SOURCE,
+  BORDERS_SOURCE_SPEC,
+} from './borders'
+import {
   emptyFC,
   escapeHtml,
   fmtAltitude,
@@ -30,7 +37,7 @@ import {
   type TrackGap,
 } from './geo'
 import { type BasemapTheme, DARK_THEMES } from './labels'
-import { type BaseLayer, loadStylePrefs } from './mapPrefs'
+import { type BaseLayer, loadStylePrefs, mapGround } from './mapPrefs'
 import { prefetchTiles } from './prefetch'
 
 /**
@@ -491,6 +498,7 @@ export const MapView = (() => {
   let rangeFeatures: Feature<LineString>[] = []
   let stopFeatures: Feature<Point>[] = []
   let stopsVisible = true
+  let bordersVisible = false
   let lastTrackPoints: MapPoint[] = []
   // Phone-history overlay: prebuilt GeoJSON (color-by-mode is baked into each
   // feature's `color` by phone.ts, so these layers are domain-free).
@@ -920,6 +928,15 @@ export const MapView = (() => {
         }
       }
       for (const deck of decks.values()) for (const f of deck.frames) addDeckLayer(m, deck, f)
+
+      // Borders: country + state lines over the decks, under the warnings and
+      // the labels. A raster base has no basemap source, so it gets its own.
+      const bordersSource = m.getSource(BASEMAP_SOURCE) ? BASEMAP_SOURCE : BORDERS_SOURCE
+      if (!m.getSource(bordersSource)) m.addSource(bordersSource, BORDERS_SOURCE_SPEC)
+      const ground = mapGround(currentLayer === 'osm' ? 'osm' : 'usgs', currentTheme)
+      for (const layer of borderLayers(bordersSource, ground, bordersVisible)) {
+        if (!m.getLayer(layer.id)) m.addLayer(layer, firstSymbolLayerId(m))
+      }
 
       // Warnings polygons above the radar (both below labels): a faint
       // severity-colored fill under a solid outline.
@@ -1785,6 +1802,14 @@ export const MapView = (() => {
     }
   }
 
+  /** Show or hide the country + state lines over the weather frames (the Borders layer row). */
+  function setBordersVisible(on: boolean): void {
+    bordersVisible = on
+    for (const id of BORDER_LAYER_IDS) {
+      if (map?.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none')
+    }
+  }
+
   function clearAnnotations(): void {
     clearMarkers(pinMarkers)
     rangeFeatures = []
@@ -2156,6 +2181,7 @@ export const MapView = (() => {
     showTrack,
     clearTrack,
     setStopsVisible,
+    setBordersVisible,
     fitToTrack,
     zoomTo,
     invalidateSize,

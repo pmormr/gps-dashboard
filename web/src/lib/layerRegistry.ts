@@ -2,7 +2,7 @@
  * The data-layer registry — one entry per map overlay.
  *
  * Every overlay the shared map engine can paint (the GPS track, the phone and
- * drone history, places, the weather layers) is described here once; the Data
+ * drone history, places, the weather layers, the borders) is described here once; the Data
  * layers panel, the per-view enabled sets (`stores/layers.svelte.ts`) and the
  * sync drivers (`layerSync.svelte.ts`) all read this table instead of
  * hard-coding a layer. Pure: no MapLibre, no stores, no fetches — the chrome
@@ -31,9 +31,10 @@ export type LayerId =
   | 'snow'
   | 'temp'
   | 'warnings'
+  | 'borders'
 
 /** Panel section a layer is listed under, in display order. */
-export type LayerGroup = 'van' | 'history' | 'places' | 'weather'
+export type LayerGroup = 'van' | 'history' | 'places' | 'weather' | 'reference'
 
 /**
  * How a layer relates to time: `range` draws everything inside the selection
@@ -113,6 +114,7 @@ export const LAYER_GROUPS: readonly { key: LayerGroup; label: string }[] = [
   { key: 'history', label: 'History' },
   { key: 'places', label: 'Places' },
   { key: 'weather', label: 'Weather' },
+  { key: 'reference', label: 'Reference' },
 ]
 
 /**
@@ -240,6 +242,16 @@ export const LAYERS: readonly LayerDef[] = [
     icon: '⚠',
     hint: 'NWS storm-based polygons · the alerts at the playhead',
     group: 'weather',
+    time: 'static',
+    views: ['/map', '/weather'],
+    defaultOn: ['/weather'],
+  },
+  {
+    id: 'borders',
+    label: 'Borders',
+    icon: '🗺',
+    hint: 'Country + state lines · drawn over the weather layers',
+    group: 'reference',
     time: 'static',
     views: ['/map', '/weather'],
     defaultOn: ['/weather'],
